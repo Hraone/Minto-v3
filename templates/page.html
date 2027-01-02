@@ -15,7 +15,27 @@ input,button{width:100%;font:inherit;padding:12px 14px;margin-top:12px;border-ra
 input{border:1px solid var(--line);background:transparent;color:inherit}
 button{border:0;background:#0071e3;color:#fff;cursor:pointer}
 a{color:#0a7cff;text-decoration:none}
+input,button{transition:.2s ease}
+input:focus{outline:0;border-color:#0071e3;box-shadow:0 0 0 4px rgba(0,113,227,.25)}
+button:hover{transform:translateY(-1px);box-shadow:0 8px 20px rgba(0,113,227,.3)}
+button:active{transform:none}
+main{box-shadow:0 20px 60px rgba(0,0,0,.08);animation:rise .45s ease both}
+@keyframes rise{from{opacity:0;transform:translateY(12px)}}
+.logo{width:58px;height:58px}
+#loader{position:fixed;inset:0;display:none;place-items:center;background:rgba(0,0,0,.35);backdrop-filter:blur(2px)}
+#loader div{width:30px;height:30px;border:3px solid var(--line);border-top-color:#34765b;border-radius:50%;animation:spin .8s linear infinite}
+#bar{position:fixed;top:0;left:0;height:3px;width:0;background:#34765b}
+.busy #loader{display:grid}
+.busy #bar{animation:progress 8s cubic-bezier(.1,.6,.2,1) forwards}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes progress{to{width:90%}}
+@media(prefers-reduced-motion:reduce){main{animation:none}input,button{transition:none}button:hover{transform:none}}
 </style>
 </head>
-<body><main><h1>{{title}}</h1>{{body}}</main></body>
+<body><div id="bar"></div><div id="loader" role="status" aria-label="Loading"><div></div></div><main><picture><source srcset="/logo-dark.svg" media="(prefers-color-scheme: dark)"><img class="logo" src="/logo-light.svg" alt="Minto"></picture><h1>{{title}}</h1>{{body}}</main>
+<script>
+addEventListener('submit',()=>document.body.classList.add('busy'));
+addEventListener('pageshow',()=>document.body.classList.remove('busy'));
+</script>
+</body>
 </html>

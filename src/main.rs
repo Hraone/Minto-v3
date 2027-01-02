@@ -55,6 +55,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let router = Router::new()
         .route("/", get(home))
+        .route("/logo-light.svg", get(|| async { svg(include_str!("../static/logo-light.svg")) }))
+        .route("/logo-dark.svg", get(|| async { svg(include_str!("../static/logo-dark.svg")) }))
         .route("/login", get(login_page).post(login))
         .route("/register", get(register_page).post(register))
         .route("/logout", post(logout))
@@ -66,6 +68,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?;
     axum::serve(listener, router).await?;
     Ok(())
+}
+
+fn svg(data: &'static str) -> impl IntoResponse {
+    ([(header::CONTENT_TYPE, "image/svg+xml")], data)
 }
 
 fn escape(s: &str) -> String {
