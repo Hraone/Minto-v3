@@ -34,6 +34,12 @@ input[role=switch]{appearance:none;width:46px;height:28px;margin:0;padding:3px;b
 input[role=switch]::before{content:"";display:block;width:20px;height:20px;border-radius:50%;background:#fff;transition:.2s}
 input[role=switch]:checked{background:var(--mint)}
 input[role=switch]:checked::before{transform:translateX(18px)}
+.app{display:block;background:var(--bg)}
+.app aside{display:none}
+.app main{max-width:1080px;margin:0 auto;padding:32px 24px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px;align-items:start;margin:24px 0}
+.cols section{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:20px}
+.cols h2{margin:0;padding:0;border:0}
 a{color:var(--mint);font-weight:600;text-decoration:none}
 #bar{position:fixed;top:0;left:0;height:2px;width:0;background:var(--mint)}
 .busy #bar{animation:progress 8s ease-out forwards}
@@ -43,7 +49,7 @@ a{color:var(--mint);font-weight:600;text-decoration:none}
 @media(prefers-reduced-motion:reduce){main{animation:none}}
 </style>
 </head>
-<body><div id="bar"></div><aside><span></span><b>Your money and your trips, in one place.</b></aside>
+<body class="{{class}}"><div id="bar"></div><aside><span></span><b>Your money and your trips, in one place.</b></aside>
 <main><picture><source srcset="/logo-dark.svg" media="(prefers-color-scheme: dark)"><img class="logo" src="/logo-light.svg" alt="Minto"></picture><h1>{{title}}</h1>{{body}}</main>
 <script>{{script}}</script>
 </body>

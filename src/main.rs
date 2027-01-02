@@ -147,7 +147,7 @@ fn page(title: &str, msg: Option<&str>, body: &str) -> Html<String> {
         _ => "",
     };
     let body = format!("<p role=status>{note}</p>{body}");
-    Html(include_str!("../templates/page.html").replace("{{script}}", include_str!("../static/auth.js")).replace("{{title}}", title).replace("{{body}}", &body))
+    Html(include_str!("../templates/page.html").replace("{{script}}", include_str!("../static/auth.js")).replace("{{class}}", if title == "Profile" { "app" } else { "" }).replace("{{title}}", title).replace("{{body}}", &body))
 }
 
 async fn call(app: &App, path: &str, cookie: Option<&str>, body: Value) -> Option<reqwest::Response> {
@@ -204,19 +204,19 @@ async fn home(State(app): State<App>, uri: Uri, headers: HeaderMap, Query(q): Qu
         Some(id) => {
             let toggle = match &app.passkeys {
                 Some(keys) => format!(
-                    "<h2>Security</h2><label class=switch>Biometric login<input type=checkbox role=switch data-passkey=toggle data-has={} data-user=\"{}\"></label>\
-<p>Turning it off removes it from all devices.</p><p id=passkey-status role=status></p><script src=/passkey.js defer></script>",
+                    "<section><h2>Security</h2><label class=switch>Biometric login<input type=checkbox role=switch data-passkey=toggle data-has={} data-user=\"{}\"></label>\
+<p>Turning it off removes it from all devices.</p><p id=passkey-status role=status></p><script src=/passkey.js defer></script></section>",
                     keys.count(&id).await > 0,
                     escape(&id)
                 ),
                 None => String::new(),
             };
             format!(
-                "<h2>Your details</h2><form method=post action=/profile/name><input name=name placeholder=Name value=\"{}\" autocomplete=name maxlength=80 required><button>Save name</button></form>\
-{toggle}<h2>Change password</h2><form method=post action=/profile/password>\
+                "<div class=cols><section><h2>Your details</h2><form method=post action=/profile/name><input name=name placeholder=Name value=\"{}\" autocomplete=name maxlength=80 required><button>Save name</button></form></section>\
+{toggle}<section><h2>Change password</h2><form method=post action=/profile/password>\
 <input name=current type=password placeholder=\"Current password\" autocomplete=current-password required>\
 <input name=password type=password placeholder=\"New password\" minlength=8 autocomplete=new-password required>\
-<button>Change password</button></form><p>Changing it turns off biometric login.</p>",
+<button>Change password</button></form><p>Changing it turns off biometric login.</p></section></div>",
                 escape(&name)
             )
         }
@@ -338,20 +338,30 @@ async fn register_page(Query(q): Query<Flash>) -> Html<String> {
 <button>Create account</button></form><p><a href=/login>Back to log in</a></p>")
 }
 
-async fn register(State(app): State<App>, Form(f): Form<Credentials>) -> Redirect {
+async fn register(State(app): State<App>, Form(f): Form<Credentials>) -> Response {
     let body = json!({ "name": f.name.unwrap_or_default(), "email": f.email, "password": f.password,
         "callbackURL": format!("{}/login?msg=verified", app.url) });
     let Some(res) = call(&app, "/sign-up/email", None, body).await else {
-        return Redirect::to("/register?msg=error");
+        return Redirect::to("/register?msg=error").into_response();
     };
     if res.status().is_success() {
-        return Redirect::to("/login?msg=registered");
+        return match session_cookie(&res) {
+            Some(t) => (
+                AppendHeaders([
+                    (header::SET_COOKIE, cookie(&app, COOKIE, &t, 604800)),
+                    (header::SET_COOKIE, cookie(&app, passkey::SESSION, "", 0)),
+                ]),
+                Redirect::to("/profile"),
+            )
+                .into_response(),
+            None => Redirect::to("/login?msg=registered").into_response(),
+        };
     }
     let data: Value = res.json().await.unwrap_or(Value::Null);
     if data["code"].as_str().is_some_and(|c| c.starts_with("USER_ALREADY_EXISTS")) {
-        Redirect::to("/register?msg=exists")
+        Redirect::to("/register?msg=exists").into_response()
     } else {
-        Redirect::to("/register?msg=failed")
+        Redirect::to("/register?msg=failed").into_response()
     }
 }
 
