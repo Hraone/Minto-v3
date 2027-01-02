@@ -33,6 +33,15 @@ struct NeonUser {
 }
 
 impl App {
+    async fn current(&self, headers: &HeaderMap) -> Option<NeonUser> {
+        if let Ok(Some(user)) = self.neon_user(headers).await {
+            return Some(user);
+        }
+        let token = read_cookie(headers, passkey::SESSION)?;
+        let user = self.passkeys.as_ref()?.user(&token).await?;
+        Some(NeonUser { id: user.id, name: user.name, email: user.email })
+    }
+
     async fn neon_user(&self, headers: &HeaderMap) -> Result<Option<NeonUser>, ()> {
         let Some(token) = read_cookie(headers, COOKIE) else {
             return Ok(None);
@@ -218,7 +227,7 @@ async fn home(State(app): State<App>, uri: Uri, headers: HeaderMap, Query(q): Qu
                 found = keys.user(&token).await;
             }
             match found {
-                Some(u) => (u.name, u.email, None, u.id),
+                Some(u) => (u.name, u.email, Some(u.id.clone()), u.id),
                 None if down => return (StatusCode::BAD_GATEWAY, "Auth service unavailable").into_response(),
                 None if read_cookie(&headers, COOKIE).is_some() || read_cookie(&headers, passkey::SESSION).is_some() => {
                     let clear = [
@@ -371,7 +380,7 @@ struct Change {
 }
 
 async fn update_name(State(app): State<App>, headers: HeaderMap, Form(f): Form<Details>) -> Redirect {
-    let Some(token) = read_cookie(&headers, COOKIE) else { return Redirect::to("/login?msg=session") };
+    let Some(user) = app.current(&headers).await else { return Redirect::to("/login?msg=session") };
     let name = f.name.trim();
     if name.is_empty() {
         return Redirect::to("/profile?msg=error");
@@ -382,40 +391,55 @@ async fn update_name(State(app): State<App>, headers: HeaderMap, Form(f): Form<D
         return Redirect::to("/profile?msg=badphone");
     }
     if let Some(keys) = &app.passkeys {
-        let Ok(Some(user)) = app.neon_user(&headers).await else { return Redirect::to("/login?msg=session") };
         if !keys.save_phone(&user.id, &phone, f.share.is_some()).await {
             return Redirect::to("/profile?msg=error");
         }
     }
-    match call(&app, "/update-user", Some(&token), json!({ "name": name })).await {
-        Some(r) if r.status().is_success() => Redirect::to("/profile?msg=saved"),
-        _ => Redirect::to("/profile?msg=error"),
-    }
+    let saved = match (app.neon_user(&headers).await, read_cookie(&headers, COOKIE), &app.passkeys) {
+        (Ok(Some(_)), Some(token), _) => call(&app, "/update-user", Some(&token), json!({ "name": name }))
+            .await
+            .is_some_and(|r| r.status().is_success()),
+        (_, _, Some(keys)) => keys.rename(&user.id, name).await,
+        _ => false,
+    };
+    Redirect::to(if saved { "/profile?msg=saved" } else { "/profile?msg=error" })
 }
 
 async fn change_password(State(app): State<App>, headers: HeaderMap, Form(f): Form<Change>) -> Response {
-    let Ok(Some(user)) = app.neon_user(&headers).await else {
+    let Some(user) = app.current(&headers).await else {
         return Redirect::to("/login?msg=session").into_response();
     };
-    let token = read_cookie(&headers, COOKIE).unwrap_or_default();
+    let badpass = || Redirect::to("/profile?msg=badpass").into_response();
+    let token = match app.neon_user(&headers).await {
+        Ok(Some(_)) => read_cookie(&headers, COOKIE),
+        _ => {
+            let body = json!({ "email": user.email, "password": f.current });
+            call(&app, "/sign-in/email", None, body)
+                .await
+                .filter(|r| r.status().is_success())
+                .and_then(|r| session_cookie(&r))
+        }
+    };
+    let Some(token) = token else { return badpass() };
     let body = json!({ "currentPassword": f.current, "newPassword": f.password, "revokeOtherSessions": true });
     let Some(res) = call(&app, "/change-password", Some(&token), body).await else {
         return Redirect::to("/profile?msg=error").into_response();
     };
     if !res.status().is_success() {
-        return Redirect::to("/profile?msg=badpass").into_response();
+        return badpass();
     }
     if let Some(keys) = &app.passkeys {
-        keys.remove_all(&user.id).await;
+        keys.remove_all(&user.id, None).await;
     }
-    match session_cookie(&res) {
-        Some(t) => (
-            AppendHeaders([(header::SET_COOKIE, cookie(&app, COOKIE, &t, 604800))]),
-            Redirect::to("/profile?msg=changed"),
-        )
-            .into_response(),
-        None => Redirect::to("/login?msg=reset").into_response(),
-    }
+    let token = session_cookie(&res).unwrap_or(token);
+    (
+        AppendHeaders([
+            (header::SET_COOKIE, cookie(&app, COOKIE, &token, 604800)),
+            (header::SET_COOKIE, cookie(&app, passkey::SESSION, "", 0)),
+        ]),
+        Redirect::to("/profile?msg=changed"),
+    )
+        .into_response()
 }
 
 fn session_cookie(res: &reqwest::Response) -> Option<String> {

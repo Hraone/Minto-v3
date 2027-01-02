@@ -39,6 +39,9 @@ pub struct User {
 }
 
 const SCHEMA: &str = "
+ALTER TABLE minto_sessions ADD COLUMN IF NOT EXISTS user_id TEXT;
+UPDATE minto_sessions s SET user_id = p.user_id FROM minto_passkeys p WHERE s.user_id IS NULL AND p.credential_id = s.credential_id;
+ALTER TABLE minto_sessions DROP CONSTRAINT IF EXISTS minto_sessions_credential_id_fkey;
 CREATE TABLE IF NOT EXISTS minto_seen (user_id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS minto_profile (
     user_id TEXT PRIMARY KEY,
@@ -151,11 +154,10 @@ impl Passkeys {
     pub async fn user(&self, token: &str) -> Option<User> {
         let row = sqlx::query(
             r#"SELECT u.id::text AS id, u.name, u.email FROM minto_sessions s
-               JOIN minto_passkeys p ON p.credential_id = s.credential_id
-               JOIN neon_auth."user" u ON u.id::text = p.user_id
+               JOIN neon_auth."user" u ON u.id::text = s.user_id
                WHERE s.token_hash = sha256(convert_to($1, 'UTF8')) AND s.expires_at > now()
                AND NOT EXISTS (SELECT 1 FROM neon_auth.account a
-                   WHERE a."userId"::text = p.user_id AND a."providerId" = 'credential' AND a."updatedAt" > p.created_at)"#,
+                   WHERE a."userId"::text = s.user_id AND a."providerId" = 'credential' AND a."updatedAt" > s.created_at)"#,
         )
         .bind(token)
         .fetch_optional(&self.db)
@@ -234,8 +236,25 @@ impl Passkeys {
         .unwrap_or(0)
     }
 
-    pub async fn remove_all(&self, user_id: &str) {
-        let _ = sqlx::query("DELETE FROM minto_passkeys WHERE user_id = $1").bind(user_id).execute(&self.db).await;
+    pub async fn remove_all(&self, user_id: &str, keep: Option<&str>) -> bool {
+        let sessions = sqlx::query(
+            "DELETE FROM minto_sessions WHERE user_id = $1 AND token_hash IS DISTINCT FROM sha256(convert_to($2, 'UTF8'))",
+        )
+        .bind(user_id)
+        .bind(keep)
+        .execute(&self.db)
+        .await;
+        let keys = sqlx::query("DELETE FROM minto_passkeys WHERE user_id = $1").bind(user_id).execute(&self.db).await;
+        sessions.is_ok() && keys.is_ok()
+    }
+
+    pub async fn rename(&self, user_id: &str, name: &str) -> bool {
+        sqlx::query(r#"UPDATE neon_auth."user" SET name = $1 WHERE id::text = $2"#)
+            .bind(name)
+            .bind(user_id)
+            .execute(&self.db)
+            .await
+            .is_ok_and(|r| r.rows_affected() == 1)
     }
 
     pub async fn end_session(&self, token: &str) {
@@ -256,7 +275,7 @@ fn challenge(app: &App, id: String, options: impl serde::Serialize) -> Response 
 
 pub async fn register_start(State(app): State<App>, headers: HeaderMap, _: Json<serde_json::Value>) -> Response {
     let Some(keys) = &app.passkeys else { return fail(StatusCode::NOT_FOUND) };
-    let Ok(Some(user)) = app.neon_user(&headers).await else { return fail(StatusCode::UNAUTHORIZED) };
+    let Some(user) = app.current(&headers).await else { return fail(StatusCode::UNAUTHORIZED) };
     let Ok(uid) = Uuid::parse_str(&user.id) else { return fail(StatusCode::INTERNAL_SERVER_ERROR) };
     let Ok((options, state)) = keys.webauthn.start_passkey_registration(uid, &user.email, &user.name, None) else {
         return fail(StatusCode::INTERNAL_SERVER_ERROR);
@@ -273,7 +292,7 @@ pub async fn register_finish(
     Json(credential): Json<RegisterPublicKeyCredential>,
 ) -> Response {
     let Some(keys) = &app.passkeys else { return fail(StatusCode::NOT_FOUND) };
-    let Ok(Some(user)) = app.neon_user(&headers).await else { return fail(StatusCode::UNAUTHORIZED) };
+    let Some(user) = app.current(&headers).await else { return fail(StatusCode::UNAUTHORIZED) };
     let Some(Pending::Register(owner, state)) = keys.take(&headers) else { return fail(StatusCode::BAD_REQUEST) };
     if owner != user.id {
         return fail(StatusCode::BAD_REQUEST);
@@ -299,10 +318,12 @@ pub async fn register_finish(
 
 pub async fn remove(State(app): State<App>, headers: HeaderMap, _: Json<serde_json::Value>) -> Response {
     let Some(keys) = &app.passkeys else { return fail(StatusCode::NOT_FOUND) };
-    let Ok(Some(user)) = app.neon_user(&headers).await else { return fail(StatusCode::UNAUTHORIZED) };
-    match sqlx::query("DELETE FROM minto_passkeys WHERE user_id = $1").bind(user.id).execute(&keys.db).await {
-        Ok(_) => Json(json!({})).into_response(),
-        Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR),
+    let Some(user) = app.current(&headers).await else { return fail(StatusCode::UNAUTHORIZED) };
+    let keep = read_cookie(&headers, SESSION);
+    if keys.remove_all(&user.id, keep.as_deref()).await {
+        Json(json!({})).into_response()
+    } else {
+        fail(StatusCode::INTERNAL_SERVER_ERROR)
     }
 }
 
@@ -363,11 +384,12 @@ pub async fn login_finish(
             .await?;
         sqlx::query("DELETE FROM minto_sessions WHERE expires_at <= now()").execute(&keys.db).await?;
         sqlx::query(
-            "INSERT INTO minto_sessions (token_hash, credential_id, expires_at)
-             VALUES (sha256(convert_to($1, 'UTF8')), $2, now() + interval '7 days')",
+            "INSERT INTO minto_sessions (token_hash, credential_id, expires_at, user_id)
+             VALUES (sha256(convert_to($1, 'UTF8')), $2, now() + interval '7 days', $3)",
         )
         .bind(&token)
         .bind(&credential.id)
+        .bind(uid.to_string())
         .execute(&keys.db)
         .await
     };

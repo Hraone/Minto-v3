@@ -94,9 +94,9 @@ async fn send(app: &App, db: &PgPool, user_id: &str, title: &str, body: &str) ->
 
 async fn signed_in<'a>(app: &'a App, headers: &HeaderMap) -> Result<(&'a PgPool, String), StatusCode> {
     let keys = app.passkeys.as_ref().ok_or(StatusCode::NOT_FOUND)?;
-    match app.neon_user(headers).await {
-        Ok(Some(user)) => Ok((&keys.db, user.id)),
-        _ => Err(StatusCode::UNAUTHORIZED),
+    match app.current(headers).await {
+        Some(user) => Ok((&keys.db, user.id)),
+        None => Err(StatusCode::UNAUTHORIZED),
     }
 }
 

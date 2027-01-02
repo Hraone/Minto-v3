@@ -7,6 +7,10 @@ use axum::{
 use serde::Deserialize;
 use sqlx::Row;
 
+const CARD_ART: &str = r##"<svg viewBox="0 0 100 100" fill="none" stroke="#a9c6db" aria-hidden="true"><circle cx="65" cy="55" r="36" stroke-width="6" stroke-dasharray="110 50"/><rect x="42" y="42" width="38" height="24" rx="4" stroke-width="2" transform="rotate(-12 61 54)"/></svg>"##;
+const CASH_ART: &str = r##"<svg viewBox="0 0 100 100" fill="none" aria-hidden="true"><path d="M92 16C62 20 34 45 28 86" stroke="#9fcba7" stroke-width="6" stroke-linecap="round"/><circle cx="66" cy="60" r="15" stroke="#9fcba7" stroke-width="2"/><text x="66" y="66" text-anchor="middle" fill="#9fcba7" font-size="18" font-weight="600">₹</text><text x="44" y="38" fill="#9fcba7" font-size="11" opacity=".7" transform="rotate(-14 44 38)">₹</text></svg>"##;
+const BANK_ART: &str = r##"<svg viewBox="0 0 100 100" fill="none" stroke="#d9c08a" aria-hidden="true"><path d="M18 82C38 46 66 28 96 24" stroke-width="6" stroke-linecap="round"/><path d="M65 40L72 56L88 63L72 70L65 86L58 70L42 63L58 56Z" stroke-width="2" stroke-linejoin="round"/></svg>"##;
+
 const KINDS: [(&str, &str); 3] = [("savings", "Bank accounts"), ("cash", "Cash"), ("credit_card", "Credit cards")];
 
 #[derive(Deserialize)]
@@ -102,49 +106,48 @@ pub async fn list(State(app): State<App>, headers: HeaderMap, Query(q): Query<Fl
         }
     };
     let mut cards = String::new();
-    for (kind, heading) in KINDS {
-        let mut items = String::new();
+    for (kind, _) in KINDS {
         for row in rows.iter().filter(|r| r.get::<String, _>("kind") == kind) {
             let digits: Option<String> = row.get("digits");
-            let mark = digits.map_or(String::new(), |d| {
-                if row.get::<String, _>("digits_position") == "first" { format!(" {d}••") } else { format!(" ••{d}") }
-            });
-            let mut details = vec![rupees(&row.get::<String, _>("balance"))];
-            if kind == "credit_card" {
-                details[0] = format!("{} outstanding of {}", details[0], rupees(&row.get::<String, _>("credit_limit")));
-                if let Some(day) = row.get::<Option<i16>, _>("statement_day") {
-                    details.push(format!("Statement on day {day}"));
-                }
-                if let Some(days) = row.get::<Option<i16>, _>("due_days") {
-                    details.push(format!("Due {days} days later"));
-                }
+            let mut sub = escape(&row.get::<String, _>("name"));
+            if let Some(d) = digits {
+                sub += &format!(" · {d}");
             }
-            if kind == "savings" {
-                let minimum: String = row.get("min_balance");
-                if minimum != "0.00" {
-                    details.push(format!("Minimum {}", rupees(&minimum)));
+            let balance = rupees(&row.get::<String, _>("balance"));
+            let mut extra = Vec::new();
+            let (title, art, left, right) = match kind {
+                "credit_card" => {
+                    if let Some(day) = row.get::<Option<i16>, _>("statement_day") {
+                        extra.push(format!("Statement on day {day}"));
+                    }
+                    if let Some(days) = row.get::<Option<i16>, _>("due_days") {
+                        extra.push(format!("Due {days} days later"));
+                    }
+                    ("▤ Credit Card", CARD_ART, format!("Limit · {}", rupees(&row.get::<String, _>("credit_limit"))), "CARD")
                 }
-                if let Some(upi) = row.get::<Option<String>, _>("upi_id") {
-                    details.push(escape(&upi));
+                "cash" => ("₹ Cash", CASH_ART, "Physical money".to_string(), "WALLET"),
+                _ => {
+                    if let Some(upi) = row.get::<Option<String>, _>("upi_id") {
+                        extra.push(escape(&upi));
+                    }
+                    let minimum: String = row.get("min_balance");
+                    let left = if minimum == "0.00" { "Savings".to_string() } else { format!("Minimum · {}", rupees(&minimum)) };
+                    ("⌂ Savings Account", BANK_ART, left, "BANK")
                 }
-            }
-            items += &format!(
-                "<p><b>{}{}</b><br>{}</p><form method=post action=/accounts/remove onsubmit=\"return confirm('Remove this account?')\">\
-<input type=hidden name=id value={}><button class=quiet>Remove</button></form>",
-                escape(&row.get::<String, _>("name")),
-                escape(&mark),
-                details.join("<br>"),
+            };
+            cards += &format!(
+                "<article class=acct>{art}<b>{title}</b><div class=sub>{sub}</div><div class=amt>{balance}</div><div class=sub>{}</div>\
+<div class=foot><span>{left}</span><span>{right}</span></div>\
+<form method=post action=/accounts/remove onsubmit=\"return confirm('Remove this account?')\"><input type=hidden name=id value={}><button class=quiet>Remove</button></form></article>",
+                extra.join(" · "),
                 row.get::<i64, _>("id")
             );
-        }
-        if !items.is_empty() {
-            cards += &format!("<section><h2>{heading}</h2>{items}</section>");
         }
     }
     if cards.is_empty() {
         cards = "<p>No accounts yet.</p>".into();
     }
-    let body = format!("<p><a class=button href=/accounts/new>Add account</a></p><div class=cols>{cards}</div>");
+    let body = format!("<p><a class=button href=/accounts/new>Add account</a></p><div class=accts>{cards}</div>");
     page("Accounts", q.msg.as_deref(), &body).into_response()
 }
 
