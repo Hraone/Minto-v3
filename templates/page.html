@@ -36,12 +36,17 @@ input[role=switch]:checked{background:var(--mint)}
 input[role=switch]:checked::before{transform:translateX(18px)}
 .app{display:block;background:var(--bg)}
 .app aside{display:none}
-.app main{max-width:1080px;margin:0 auto;padding:32px 24px}
+.app main{max-width:1080px;margin:0 auto;padding:88px 24px 32px}
+.app main>picture{display:none}
+nav{position:fixed;inset:0 0 auto;z-index:1;height:60px;display:flex;justify-content:space-between;align-items:center;padding:0 max(24px,calc((100% - 1032px)/2));background:var(--card);border-bottom:1px solid var(--line)}
+nav a{display:flex;align-items:center;gap:8px;color:var(--fg);font-size:17px}
+nav img{width:30px;height:30px}
+nav button.quiet{margin:0;padding:7px 14px}
 .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px;align-items:start;margin:24px 0}
 .cols section{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:20px}
 .cols h2{margin:0;padding:0;border:0}
 a{color:var(--mint);font-weight:600;text-decoration:none}
-#bar{position:fixed;top:0;left:0;height:2px;width:0;background:var(--mint)}
+#bar{z-index:2;position:fixed;top:0;left:0;height:2px;width:0;background:var(--mint)}
 .busy #bar{animation:progress 8s ease-out forwards}
 @keyframes progress{to{width:90%}}
 @keyframes rise{from{opacity:0;transform:translateY(8px)}}
@@ -49,7 +54,7 @@ a{color:var(--mint);font-weight:600;text-decoration:none}
 @media(prefers-reduced-motion:reduce){main{animation:none}}
 </style>
 </head>
-<body class="{{class}}"><div id="bar"></div><aside><span></span><b>Your money and your trips, in one place.</b></aside>
+<body class="{{class}}"><div id="bar"></div>{{nav}}<aside><span></span><b>Your money and your trips, in one place.</b></aside>
 <main><picture><source srcset="/logo-dark.svg" media="(prefers-color-scheme: dark)"><img class="logo" src="/logo-light.svg" alt="Minto"></picture><h1>{{title}}</h1>{{body}}</main>
 <script>{{script}}</script>
 </body>

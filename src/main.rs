@@ -13,6 +13,8 @@ use std::{env, error::Error, time::Duration};
 
 const COOKIE: &str = "minto_session";
 
+const NAV: &str = r#"<nav><a href="/profile"><picture><source srcset="/logo-dark.svg" media="(prefers-color-scheme: dark)"><img src="/logo-light.svg" alt=""></picture>Minto</a><form method="post" action="/logout"><button class="quiet">Log out</button></form></nav>"#;
+
 #[derive(Clone)]
 struct App {
     http: reqwest::Client,
@@ -147,7 +149,7 @@ fn page(title: &str, msg: Option<&str>, body: &str) -> Html<String> {
         _ => "",
     };
     let body = format!("<p role=status>{note}</p>{body}");
-    Html(include_str!("../templates/page.html").replace("{{script}}", include_str!("../static/auth.js")).replace("{{class}}", if title == "Profile" { "app" } else { "" }).replace("{{title}}", title).replace("{{body}}", &body))
+    Html(include_str!("../templates/page.html").replace("{{script}}", include_str!("../static/auth.js")).replace("{{class}}", if title == "Profile" { "app" } else { "" }).replace("{{nav}}", if title == "Profile" { NAV } else { "" }).replace("{{title}}", title).replace("{{body}}", &body))
 }
 
 async fn call(app: &App, path: &str, cookie: Option<&str>, body: Value) -> Option<reqwest::Response> {
@@ -223,7 +225,7 @@ async fn home(State(app): State<App>, uri: Uri, headers: HeaderMap, Query(q): Qu
         None => "<p>To edit your profile, log out and log in with your password.</p>".to_string(),
     };
     let body = format!(
-        "<p>{}<br>{}</p>{settings}<form method=post action=/logout><button class=quiet>Log out</button></form>",
+        "<p>{}<br>{}</p>{settings}",
         escape(&name),
         escape(&email)
     );
