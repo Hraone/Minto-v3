@@ -14,7 +14,7 @@ use std::{env, error::Error, time::Duration};
 
 const COOKIE: &str = "minto_session";
 
-const NAV: &str = r#"<nav><a href="/profile"><picture><source srcset="/logo-dark.svg" media="(prefers-color-scheme: dark)"><img src="/logo-light.svg" alt=""></picture>Minto</a><form method="post" action="/logout"><button class="quiet">Log out</button></form></nav>"#;
+const NAV: &str = r#"<nav><a href="/home"><picture><source srcset="/logo-dark.svg" media="(prefers-color-scheme: dark)"><img src="/logo-light.svg" alt=""></picture>Minto</a><div><a href="/profile">Profile</a><form method="post" action="/logout"><button class="quiet">Log out</button></form></div></nav>"#;
 
 #[derive(Clone)]
 struct App {
@@ -88,6 +88,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let router = Router::new()
         .route("/", get(home))
+        .route("/home", get(home))
         .route("/profile", get(home))
         .route("/profile/name", post(update_name))
         .route("/profile/password", post(change_password))
@@ -162,7 +163,7 @@ fn page(title: &str, msg: Option<&str>, body: &str) -> Html<String> {
         _ => "",
     };
     let body = format!("<p role=status>{note}</p>{body}");
-    Html(include_str!("../templates/page.html").replace("{{script}}", include_str!("../static/auth.js")).replace("{{class}}", if title == "Profile" { "app" } else { "" }).replace("{{nav}}", if title == "Profile" { NAV } else { "" }).replace("{{title}}", title).replace("{{body}}", &body))
+    Html(include_str!("../templates/page.html").replace("{{script}}", include_str!("../static/auth.js")).replace("{{class}}", if title == "Profile" || title == "Home" { "app" } else { "" }).replace("{{nav}}", if title == "Profile" || title == "Home" { NAV } else { "" }).replace("{{title}}", title).replace("{{body}}", &body))
 }
 
 async fn call(app: &App, path: &str, cookie: Option<&str>, body: Value) -> Option<reqwest::Response> {
@@ -213,7 +214,15 @@ async fn home(State(app): State<App>, uri: Uri, headers: HeaderMap, Query(q): Qu
         }
     };
     if uri.path() == "/" {
-        return Redirect::to("/profile").into_response();
+        let first = match (&id, &app.passkeys) {
+            (Some(id), Some(keys)) => keys.first_visit(id).await,
+            _ => false,
+        };
+        return Redirect::to(if first { "/profile" } else { "/home" }).into_response();
+    }
+    if uri.path() == "/home" {
+        let body = format!("<p>Welcome, {}</p>", escape(&name));
+        return page("Home", q.msg.as_deref(), &body).into_response();
     }
     let settings = match id {
         Some(id) => {
@@ -373,7 +382,7 @@ async fn register(State(app): State<App>, Form(f): Form<Credentials>) -> Respons
                     (header::SET_COOKIE, cookie(&app, COOKIE, &t, 604800)),
                     (header::SET_COOKIE, cookie(&app, passkey::SESSION, "", 0)),
                 ]),
-                Redirect::to("/profile"),
+                Redirect::to("/"),
             )
                 .into_response(),
             None => Redirect::to("/login?msg=registered").into_response(),

@@ -38,6 +38,7 @@ pub struct User {
 }
 
 const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS minto_seen (user_id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS minto_config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS minto_push (
     endpoint TEXT PRIMARY KEY,
@@ -113,6 +114,14 @@ impl Passkeys {
         .map_err(|e| eprintln!("Passkey session check failed: {e}"))
         .ok()??;
         Some(User { name: row.try_get("name").ok()?, email: row.try_get("email").ok()? })
+    }
+
+    pub async fn first_visit(&self, user_id: &str) -> bool {
+        sqlx::query("INSERT INTO minto_seen (user_id) VALUES ($1) ON CONFLICT DO NOTHING")
+            .bind(user_id)
+            .execute(&self.db)
+            .await
+            .is_ok_and(|r| r.rows_affected() == 1)
     }
 
     pub async fn count(&self, user_id: &str) -> i64 {
