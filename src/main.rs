@@ -16,7 +16,7 @@ use std::{env, error::Error, time::Duration};
 
 const COOKIE: &str = "minto_session";
 
-const NAV: &str = r#"<nav><div><a href="/home"><picture><source srcset="/logo-dark.svg" media="(prefers-color-scheme: dark)"><img src="/logo-light.svg" alt=""></picture>Minto</a><a href="/transactions">Transactions</a><a href="/accounts">Accounts</a><a href="/profile">Profile</a></div><form method="post" action="/logout"><button class="quiet">Log out</button></form></nav>"#;
+const NAV: &str = r#"<nav><div><a class="brand" href="/home"><picture><source srcset="/logo-dark.svg" media="(prefers-color-scheme: dark)"><img src="/logo-light.svg" alt=""></picture>Minto</a><span class="links"><a href="/transactions">Transactions</a><a href="/accounts">Accounts</a><a href="/profile">Profile</a></span></div><form method="post" action="/logout"><button class="quiet" aria-label="Log out"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H5v16h4M15 8l4 4-4 4M19 12H9"/></svg><span>Log out</span></button></form></nav>"#;
 
 #[derive(Clone)]
 struct App {
