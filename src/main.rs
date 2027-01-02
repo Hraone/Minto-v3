@@ -1,4 +1,5 @@
 mod accounts;
+mod dashboard;
 mod passkey;
 mod push;
 mod transactions;
@@ -83,6 +84,7 @@ struct Flash {
     msg: Option<String>,
     token: Option<String>,
     error: Option<String>,
+    range: Option<String>,
 }
 
 #[tokio::main]
@@ -254,7 +256,14 @@ async fn home(State(app): State<App>, uri: Uri, headers: HeaderMap, Query(q): Qu
     };
     let saved: Vec<_> = look.iter().map(|(a, t)| (header::SET_COOKIE, look_cookie(a, t))).collect();
     if uri.path() == "/home" {
-        let body = format!("<p>Welcome, {}</p>", escape(&name));
+        let data = match &app.passkeys {
+            Some(keys) => dashboard::render(&keys.db, &uid, q.range.as_deref()).await.unwrap_or_else(|e| {
+                eprintln!("Dashboard failed: {e}");
+                "<p>Could not load your data.</p>".into()
+            }),
+            None => String::new(),
+        };
+        let body = format!("<p>Welcome, {}</p>{data}", escape(&name));
         return (AppendHeaders(saved), page("Home", q.msg.as_deref(), &body)).into_response();
     }
     let settings = match id {
