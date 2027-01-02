@@ -2,6 +2,7 @@ mod accounts;
 mod dashboard;
 mod passkey;
 mod push;
+mod recurring;
 mod transactions;
 
 use axum::{
@@ -117,6 +118,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route("/accounts/new", get(accounts::new_page))
         .route("/transactions", get(transactions::list).post(transactions::add))
         .route("/transactions/new", get(|| async { Redirect::to("/transactions") }))
+        .route("/recurring", get(recurring::list).post(recurring::add))
+        .route("/recurring/record", post(recurring::record))
+        .route("/recurring/remove", post(recurring::remove))
         .route("/accounts/remove", post(accounts::remove))
         .route("/accounts.js", get(|| async { asset("text/javascript", include_str!("../static/accounts.js").as_bytes()) }))
         .route("/push/key", get(push::key))
@@ -170,6 +174,8 @@ fn page(title: &str, msg: Option<&str>, body: &str) -> Html<String> {
         Some("verified") => "Email verified. You can log in.",
         Some("badlink") => "That verification link is invalid or expired. Request a new one.",
         Some("session") => "Your session ended. Log in again.",
+        Some("recurring") => "Recurring item saved.",
+        Some("already") => "Already recorded for this month.",
         Some("txn") => "Transaction saved.",
         Some("nofunds") => "Not enough balance in that account.",
         Some("sameaccount") => "Choose a different account to transfer to.",
@@ -193,7 +199,7 @@ fn page(title: &str, msg: Option<&str>, body: &str) -> Html<String> {
         _ => "",
     };
     let body = format!("<p role=status>{note}</p>{body}");
-    Html(include_str!("../templates/page.html").replace("{{script}}", include_str!("../static/auth.js")).replace("{{class}}", if ["Profile", "Home", "Accounts", "Add account", "Transactions", "Add transaction"].contains(&title) { "app" } else { "" }).replace("{{nav}}", if ["Profile", "Home", "Accounts", "Add account", "Transactions", "Add transaction"].contains(&title) { NAV } else { "" }).replace("{{title}}", title).replace("{{body}}", &body))
+    Html(include_str!("../templates/page.html").replace("{{script}}", include_str!("../static/auth.js")).replace("{{class}}", if ["Profile", "Home", "Accounts", "Add account", "Transactions", "Add transaction", "Recurring"].contains(&title) { "app" } else { "" }).replace("{{nav}}", if ["Profile", "Home", "Accounts", "Add account", "Transactions", "Add transaction", "Recurring"].contains(&title) { NAV } else { "" }).replace("{{title}}", title).replace("{{body}}", &body))
 }
 
 async fn call(app: &App, path: &str, cookie: Option<&str>, body: Value) -> Option<reqwest::Response> {
@@ -263,7 +269,7 @@ async fn home(State(app): State<App>, uri: Uri, headers: HeaderMap, Query(q): Qu
             }),
             None => String::new(),
         };
-        let body = format!("<p>Welcome, {}</p>{data}", escape(&name));
+        let body = format!("<p>Welcome, {}</p><p><a class=button href=/recurring>↻ Recurring</a></p>{data}", escape(&name));
         return (AppendHeaders(saved), page("Home", q.msg.as_deref(), &body)).into_response();
     }
     let settings = match id {

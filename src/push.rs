@@ -200,6 +200,34 @@ pub async fn daily(app: App) {
         if let Err(e) = digest(&app, &keys.db).await {
             eprintln!("Daily summary failed: {e}");
         }
+        if let Err(e) = reminders(&app, &keys.db).await {
+            eprintln!("Reminders failed: {e}");
+        }
         tokio::time::sleep(std::time::Duration::from_secs(60)).await;
     }
+}
+
+async fn reminders(app: &App, db: &PgPool) -> Result<(), sqlx::Error> {
+    let rows = sqlx::query(
+        "WITH t AS (SELECT ((now() AT TIME ZONE 'Asia/Kolkata')::date + 1) AS due
+           WHERE extract(hour FROM now() AT TIME ZONE 'Asia/Kolkata') = 9),
+         claimed AS (INSERT INTO minto_reminded (recurring_id, due)
+           SELECT r.id, t.due FROM minto_recurring r, t
+           WHERE LEAST(r.day::int, extract(day FROM date_trunc('month', t.due::timestamp) + interval '1 month - 1 day')::int) = extract(day FROM t.due)
+           AND EXISTS (SELECT 1 FROM minto_push p WHERE p.user_id = r.user_id)
+           ON CONFLICT DO NOTHING RETURNING recurring_id)
+         SELECT r.user_id, r.name, r.kind, r.amount::text AS amount FROM minto_recurring r JOIN claimed c ON c.recurring_id = r.id",
+    )
+    .fetch_all(db)
+    .await?;
+    for row in rows {
+        let body = format!(
+            "{}: {} {}.",
+            row.get::<String, _>("name"),
+            rupees(&row.get::<String, _>("amount")),
+            row.get::<String, _>("kind")
+        );
+        send(app, db, &row.get::<String, _>("user_id"), "Due tomorrow", &body).await;
+    }
+    Ok(())
 }

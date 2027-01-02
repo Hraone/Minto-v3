@@ -15,7 +15,7 @@ const KINDS: [(&str, &str); 5] = [
     ("lent", "Lent"),
     ("transfer", "Transfer"),
 ];
-const EXPENSES: [&str; 10] = ["food", "travel", "bills", "shopping", "health", "insurance", "entertainment", "groceries", "rent", "other"];
+pub(crate) const EXPENSES: [&str; 10] = ["food", "travel", "bills", "shopping", "health", "insurance", "entertainment", "groceries", "rent", "other"];
 const INVESTMENTS: [&str; 9] = ["mutual_fund", "stocks", "sip", "fixed_deposit", "recurring_deposit", "gold", "ppf_nps", "crypto", "other"];
 
 #[derive(Deserialize)]
@@ -33,22 +33,40 @@ pub struct Entry {
     note: Option<String>,
 }
 
+impl Entry {
+    pub(crate) fn recurring(key: String, kind: String, amount: String, date: String, account: i64, category: Option<String>, note: String) -> Self {
+        Self {
+            key,
+            direction: None,
+            amount,
+            date,
+            account: Some(account),
+            to: None,
+            expense_category: category,
+            investment_category: None,
+            person: None,
+            note: Some(note),
+            kind,
+        }
+    }
+}
+
 fn title(value: &str) -> String {
     let text = value.replace('_', " ");
     let mut chars = text.chars();
     chars.next().map_or(String::new(), |c| c.to_uppercase().chain(chars).collect())
 }
 
-fn chip(name: &str, value: &str, label: &str, checked: bool) -> String {
+pub(crate) fn chip(name: &str, value: &str, label: &str, checked: bool) -> String {
     let checked = if checked { " checked" } else { "" };
     format!("<label><input type=radio name={name} value={value} required{checked}><span>{label}</span></label>")
 }
 
-fn group(heading: &str, chips: String) -> String {
+pub(crate) fn group(heading: &str, chips: String) -> String {
     format!("<h3>{heading}</h3><div class=chips>{chips}</div>")
 }
 
-fn categories(name: &str, list: &[&str]) -> String {
+pub(crate) fn categories(name: &str, list: &[&str]) -> String {
     group("Category", list.iter().enumerate().map(|(i, v)| chip(name, v, &title(v), i == 0)).collect())
 }
 
@@ -93,7 +111,7 @@ async fn form(db: &PgPool, uid: &str) -> Result<String, sqlx::Error> {
     ))
 }
 
-async fn save(db: &PgPool, uid: &str, f: Entry) -> Result<&'static str, sqlx::Error> {
+pub(crate) async fn save(db: &PgPool, uid: &str, f: Entry) -> Result<&'static str, sqlx::Error> {
     let Some(account) = f.account else { return Ok("badentry") };
     let Some(amount) = money(Some(f.amount)) else { return Ok("badentry") };
     if !KINDS.iter().any(|(v, _)| *v == f.kind) {
@@ -213,6 +231,6 @@ pub async fn list(State(app): State<App>, headers: HeaderMap, Query(q): Query<Fl
         items = "<p>No transactions yet.</p>".into();
     }
     let Ok(entry) = form(&keys.db, &uid).await else { return page("Transactions", Some("error"), "").into_response() };
-    let body = format!("{entry}<h2 id=recent>Recent</h2>{items}");
+    let body = format!("<p><a href=/recurring>↻ Recurring income and expenses</a></p>{entry}<h2 id=recent>Recent</h2>{items}");
     page("Transactions", q.msg.as_deref(), &body).into_response()
 }
