@@ -1,6 +1,7 @@
 mod accounts;
 mod passkey;
 mod push;
+mod transactions;
 
 use axum::{
     extract::{Form, Query, State},
@@ -15,7 +16,7 @@ use std::{env, error::Error, time::Duration};
 
 const COOKIE: &str = "minto_session";
 
-const NAV: &str = r#"<nav><div><a href="/home"><picture><source srcset="/logo-dark.svg" media="(prefers-color-scheme: dark)"><img src="/logo-light.svg" alt=""></picture>Minto</a><a href="/accounts">Accounts</a><a href="/profile">Profile</a></div><form method="post" action="/logout"><button class="quiet">Log out</button></form></nav>"#;
+const NAV: &str = r#"<nav><div><a href="/home"><picture><source srcset="/logo-dark.svg" media="(prefers-color-scheme: dark)"><img src="/logo-light.svg" alt=""></picture>Minto</a><a href="/transactions">Transactions</a><a href="/accounts">Accounts</a><a href="/profile">Profile</a></div><form method="post" action="/logout"><button class="quiet">Log out</button></form></nav>"#;
 
 #[derive(Clone)]
 struct App {
@@ -103,6 +104,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route("/logout", post(logout))
         .route("/accounts", get(accounts::list).post(accounts::add))
         .route("/accounts/new", get(accounts::new_page))
+        .route("/transactions", get(transactions::list).post(transactions::add))
+        .route("/transactions/new", get(transactions::new_page))
         .route("/accounts/remove", post(accounts::remove))
         .route("/accounts.js", get(|| async { asset("text/javascript", include_str!("../static/accounts.js").as_bytes()) }))
         .route("/push/key", get(push::key))
@@ -155,6 +158,10 @@ fn page(title: &str, msg: Option<&str>, body: &str) -> Html<String> {
         Some("verified") => "Email verified. You can log in.",
         Some("badlink") => "That verification link is invalid or expired. Request a new one.",
         Some("session") => "Your session ended. Log in again.",
+        Some("txn") => "Transaction saved.",
+        Some("nofunds") => "Not enough balance in that account.",
+        Some("sameaccount") => "Choose a different account to transfer to.",
+        Some("badentry") => "Could not save it. Check the values.",
         Some("added") => "Account added.",
         Some("removed") => "Account removed.",
         Some("badaccount") => "Could not save the account. Check the values.",
@@ -174,7 +181,7 @@ fn page(title: &str, msg: Option<&str>, body: &str) -> Html<String> {
         _ => "",
     };
     let body = format!("<p role=status>{note}</p>{body}");
-    Html(include_str!("../templates/page.html").replace("{{script}}", include_str!("../static/auth.js")).replace("{{class}}", if ["Profile", "Home", "Accounts", "Add account"].contains(&title) { "app" } else { "" }).replace("{{nav}}", if ["Profile", "Home", "Accounts", "Add account"].contains(&title) { NAV } else { "" }).replace("{{title}}", title).replace("{{body}}", &body))
+    Html(include_str!("../templates/page.html").replace("{{script}}", include_str!("../static/auth.js")).replace("{{class}}", if ["Profile", "Home", "Accounts", "Add account", "Transactions", "Add transaction"].contains(&title) { "app" } else { "" }).replace("{{nav}}", if ["Profile", "Home", "Accounts", "Add account", "Transactions", "Add transaction"].contains(&title) { NAV } else { "" }).replace("{{title}}", title).replace("{{body}}", &body))
 }
 
 async fn call(app: &App, path: &str, cookie: Option<&str>, body: Value) -> Option<reqwest::Response> {

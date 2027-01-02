@@ -68,6 +68,23 @@ CREATE TABLE IF NOT EXISTS minto_accounts (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS minto_accounts_user_idx ON minto_accounts (user_id);
+CREATE TABLE IF NOT EXISTS minto_transactions (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    submission_key TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    amount NUMERIC(14,2) NOT NULL CHECK (amount > 0),
+    spent_on DATE NOT NULL,
+    account_id BIGINT NOT NULL,
+    account_name TEXT NOT NULL,
+    to_name TEXT,
+    category TEXT,
+    person TEXT,
+    note TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (user_id, submission_key)
+);
+CREATE INDEX IF NOT EXISTS minto_transactions_user_idx ON minto_transactions (user_id, spent_on DESC);
 CREATE TABLE IF NOT EXISTS minto_config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS minto_push (
     endpoint TEXT PRIMARY KEY,

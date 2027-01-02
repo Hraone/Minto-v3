@@ -32,7 +32,7 @@ pub struct Remove {
     id: i64,
 }
 
-async fn user_id(app: &App, headers: &HeaderMap) -> Option<String> {
+pub(crate) async fn user_id(app: &App, headers: &HeaderMap) -> Option<String> {
     if let Ok(Some(user)) = app.neon_user(headers).await {
         return Some(user.id);
     }
@@ -40,17 +40,17 @@ async fn user_id(app: &App, headers: &HeaderMap) -> Option<String> {
     app.passkeys.as_ref()?.user(&token).await.map(|u| u.id)
 }
 
-fn filled(value: Option<String>) -> Option<String> {
+pub(crate) fn filled(value: Option<String>) -> Option<String> {
     value.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
 }
 
-fn money(value: Option<String>) -> Option<String> {
+pub(crate) fn money(value: Option<String>) -> Option<String> {
     let text = filled(value).unwrap_or_else(|| "0".into());
     let number: f64 = text.parse().ok()?;
     (0.0..1e11).contains(&number).then_some(text)
 }
 
-fn rupees(amount: &str) -> String {
+pub(crate) fn rupees(amount: &str) -> String {
     let (sign, amount) = amount.strip_prefix('-').map_or(("", amount), |a| ("-", a));
     let (whole, cents) = amount.split_once('.').unwrap_or((amount, "00"));
     let (mut head, tail) = whole.split_at(whole.len().saturating_sub(3));
