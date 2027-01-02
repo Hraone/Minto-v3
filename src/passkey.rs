@@ -27,7 +27,7 @@ enum Pending {
 
 #[derive(Clone)]
 pub struct Passkeys {
-    db: PgPool,
+    pub db: PgPool,
     webauthn: Arc<Webauthn>,
     pending: Arc<Mutex<HashMap<String, (Instant, Pending)>>>,
 }
@@ -38,6 +38,13 @@ pub struct User {
 }
 
 const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS minto_config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS minto_push (
+    endpoint TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS minto_passkeys (
     credential_id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,

@@ -54,3 +54,20 @@ if (msg === 'sent' || msg === 'resent') {
   };
   tick();
 }
+
+const dialog = document.getElementById('password-dialog');
+if (dialog && msg === 'badpass') dialog.showModal();
+
+document.querySelector('form[action="/logout"]')?.addEventListener('submit', async e => {
+  if (!navigator.serviceWorker) return;
+  e.preventDefault();
+  const form = e.target;
+  try {
+    const sub = await (await navigator.serviceWorker.getRegistration())?.pushManager?.getSubscription();
+    if (sub) {
+      await fetch('/push/unsubscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ endpoint: sub.endpoint }) });
+      await sub.unsubscribe();
+    }
+  } catch {}
+  form.submit();
+});

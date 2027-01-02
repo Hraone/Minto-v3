@@ -1,4 +1,5 @@
 mod passkey;
+mod push;
 
 use axum::{
     extract::{Form, Query, State},
@@ -97,6 +98,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route("/login", get(login_page).post(login))
         .route("/register", get(register_page).post(register))
         .route("/logout", post(logout))
+        .route("/push/key", get(push::key))
+        .route("/push/subscribe", post(push::subscribe))
+        .route("/push/unsubscribe", post(push::unsubscribe))
+        .route("/push/test", post(push::test))
+        .route("/push.js", get(|| async { asset("text/javascript", include_str!("../static/push.js").as_bytes()) }))
+        .route("/sw.js", get(|| async { asset("text/javascript", include_str!("../static/sw.js").as_bytes()) }))
+        .route("/manifest.json", get(|| async { asset("application/manifest+json", include_str!("../static/manifest.json").as_bytes()) }))
+        .route("/icon.png", get(|| async { asset("image/png", include_bytes!("../static/icon.png")) }))
         .route("/verify", get(verify_page).post(verify))
         .route("/forgot-password", get(forgot_page).post(forgot))
         .route("/reset-password", get(reset_page).post(reset))
@@ -114,6 +123,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?;
     axum::serve(listener, router).await?;
     Ok(())
+}
+
+fn asset(kind: &'static str, data: &'static [u8]) -> impl IntoResponse {
+    ([(header::CONTENT_TYPE, kind)], data)
 }
 
 fn svg(data: &'static str) -> impl IntoResponse {
@@ -213,12 +226,19 @@ async fn home(State(app): State<App>, uri: Uri, headers: HeaderMap, Query(q): Qu
                 ),
                 None => String::new(),
             };
+            let notifications = if app.passkeys.is_some() {
+                "<section><h2>Notifications</h2><label class=switch>Phone notifications<input type=checkbox role=switch id=push-toggle></label>\
+<button type=button id=push-test class=quiet hidden>Send test</button><p id=push-status role=status></p><script src=/push.js defer></script></section>"
+            } else {
+                ""
+            };
             format!(
                 "<div class=cols><section><h2>Your details</h2><form method=post action=/profile/name><input name=name placeholder=Name value=\"{}\" autocomplete=name maxlength=80 required><button>Save name</button></form></section>\
-{toggle}<section><h2>Change password</h2><form method=post action=/profile/password>\
+{toggle}<section><h2>Password</h2><button type=button onclick=\"document.getElementById('password-dialog').showModal()\">Change password</button>\
+<dialog id=password-dialog><h2>Change password</h2><form method=post action=/profile/password>\
 <input name=current type=password placeholder=\"Current password\" autocomplete=current-password required>\
 <input name=password type=password placeholder=\"New password\" minlength=8 autocomplete=new-password required>\
-<button>Change password</button></form><p>Changing it turns off biometric login.</p></section></div>",
+<button>Change password</button></form><p>Changing it turns off biometric login.</p><form method=dialog><button class=quiet>Cancel</button></form></dialog></section>{notifications}</div>",
                 escape(&name)
             )
         }

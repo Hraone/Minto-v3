@@ -13,3 +13,6 @@ dotenvy = "0.15"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres"] }
 webauthn-rs = { version = "0.5", features = ["conditional-ui"] }
 uuid = { version = "1", features = ["v4"] }
+web-push = { version = "0.10", default-features = false }
+openssl = "0.10"
+base64 = "0.22"
