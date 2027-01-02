@@ -55,6 +55,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let router = Router::new()
         .route("/", get(home))
+        .route("/favicon-light.svg", get(|| async { svg(include_str!("../static/favicon-light.svg")) }))
+        .route("/favicon-dark.svg", get(|| async { svg(include_str!("../static/favicon-dark.svg")) }))
         .route("/logo-light.svg", get(|| async { svg(include_str!("../static/logo-light.svg")) }))
         .route("/logo-dark.svg", get(|| async { svg(include_str!("../static/logo-dark.svg")) }))
         .route("/login", get(login_page).post(login))
