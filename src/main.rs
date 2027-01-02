@@ -92,6 +92,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route("/login", get(login_page).post(login))
         .route("/register", get(register_page).post(register))
         .route("/logout", post(logout))
+        .route("/verify", get(verify_page).post(verify))
+        .route("/auth.js", get(|| async {
+            ([(header::CONTENT_TYPE, "text/javascript")], include_str!("../static/auth.js"))
+        }))
         .route("/forgot-password", get(forgot_page).post(forgot))
         .route("/reset-password", get(reset_page).post(reset))
         .route("/passkey.js", get(|| async {
@@ -125,8 +129,13 @@ fn escape(s: &str) -> String {
 fn page(title: &str, msg: Option<&str>, body: &str) -> Html<String> {
     let note = match msg {
         Some("invalid") => "Wrong email or password.",
-        Some("verify") => "Verify your email first, then log in.",
-        Some("failed") => "Could not register. The email may already be in use.",
+        Some("exists") => "That email is already registered. Log in or reset your password.",
+        Some("verified") => "Email verified. You can log in.",
+        Some("badlink") => "That verification link is invalid or expired. Request a new one.",
+        Some("session") => "Your session ended. Log in again.",
+        Some("resent") => "If that email needs verification, a new link is on its way.",
+        Some("verify") => "Verify your email first. <a href=/verify>Resend the link</a>",
+        Some("failed") => "Could not register. Check your details and try again.",
         Some("registered") => "Account created. Check your email if asked to verify, then log in.",
         Some("sent") => "If that email has an account, a reset link is on its way.",
         Some("reset") => "Password updated. Log in with the new one.",
@@ -134,7 +143,7 @@ fn page(title: &str, msg: Option<&str>, body: &str) -> Html<String> {
         Some("error") => "Something went wrong. Try again.",
         _ => "",
     };
-    let body = format!("<p>{note}</p>{body}");
+    let body = format!("<p role=status>{note}</p>{body}");
     Html(include_str!("../templates/page.html").replace("{{title}}", title).replace("{{body}}", &body))
 }
 
@@ -178,6 +187,13 @@ async fn home(State(app): State<App>, headers: HeaderMap) -> Response {
         }
     };
     let Some(name) = name else {
+        if read_cookie(&headers, COOKIE).is_some() || read_cookie(&headers, passkey::SESSION).is_some() {
+            let clear = [
+                (header::SET_COOKIE, cookie(&app, COOKIE, "", 0)),
+                (header::SET_COOKIE, cookie(&app, passkey::SESSION, "", 0)),
+            ];
+            return (AppendHeaders(clear), Redirect::to("/login?msg=session")).into_response();
+        }
         return intro().into_response();
     };
     let biometric = if app.passkeys.is_some() && password_login {
@@ -206,7 +222,7 @@ async fn login_page(State(app): State<App>, Query(q): Query<Flash>) -> Html<Stri
 <input name=password type=password placeholder=Password autocomplete=current-password required>\
 <button>Log in</button></form>\
 <p><a href=/forgot-password>Forgot password?</a></p><p><a href=/register>Create account</a></p>";
-    page("Log in", q.msg.as_deref(), &format!("{biometric}{form}"))
+    page("Welcome back", if q.error.is_some() { Some("badlink") } else { q.msg.as_deref() }, &format!("{form}{biometric}"))
 }
 
 async fn login(State(app): State<App>, Form(f): Form<Credentials>) -> Response {
@@ -252,10 +268,35 @@ async fn register_page(Query(q): Query<Flash>) -> Html<String> {
 }
 
 async fn register(State(app): State<App>, Form(f): Form<Credentials>) -> Redirect {
-    let body = json!({ "name": f.name.unwrap_or_default(), "email": f.email, "password": f.password });
-    match call(&app, "/sign-up/email", None, body).await {
-        Some(r) if r.status().is_success() => Redirect::to("/login?msg=registered"),
-        _ => Redirect::to("/register?msg=failed"),
+    let body = json!({ "name": f.name.unwrap_or_default(), "email": f.email, "password": f.password,
+        "callbackURL": format!("{}/login?msg=verified", app.url) });
+    let Some(res) = call(&app, "/sign-up/email", None, body).await else {
+        return Redirect::to("/register?msg=error");
+    };
+    if res.status().is_success() {
+        return Redirect::to("/login?msg=registered");
+    }
+    let data: Value = res.json().await.unwrap_or(Value::Null);
+    if data["code"].as_str().is_some_and(|c| c.starts_with("USER_ALREADY_EXISTS")) {
+        Redirect::to("/register?msg=exists")
+    } else {
+        Redirect::to("/register?msg=failed")
+    }
+}
+
+async fn verify_page(Query(q): Query<Flash>) -> Html<String> {
+    page("Verify email", q.msg.as_deref(), "<form method=post>\
+<input name=email type=email placeholder=Email autocomplete=email required>\
+<button>Send verification link</button></form><p><a href=/login>Back to log in</a></p>")
+}
+
+async fn verify(State(app): State<App>, Form(f): Form<Email>) -> Redirect {
+    let body = json!({ "email": f.email, "callbackURL": format!("{}/login?msg=verified", app.url) });
+    match call(&app, "/send-verification-email", None, body).await {
+        Some(r) if !r.status().is_server_error() && r.status() != StatusCode::TOO_MANY_REQUESTS => {
+            Redirect::to("/verify?msg=resent")
+        }
+        _ => Redirect::to("/verify?msg=error"),
     }
 }
 
