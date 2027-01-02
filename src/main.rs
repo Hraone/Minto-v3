@@ -277,16 +277,19 @@ async fn home(State(app): State<App>, uri: Uri, headers: HeaderMap, Query(q): Qu
     };
     let appearance = match &look {
         Some((a, t)) => format!(
-            "<div class=cols><section><h2>Appearance and theme</h2><form method=post action=/profile/look>\
-<label>Appearance<select name=appearance>{}</select></label><label>Theme<select name=theme>{}</select></label>\
-<button>Save look</button></form></section></div>",
+            "<section><h2>Appearance</h2><form method=post action=/profile/look><label>Mode<select name=appearance>{}</select></label><button>Save appearance</button></form></section>\
+<section><h2>Theme</h2><form method=post action=/profile/look><label>Accent colour<select name=theme>{}</select></label><button>Save theme</button></form></section>",
             options(&APPEARANCES, a),
             options(&THEMES, t)
         ),
         None => String::new(),
     };
+    let settings = match settings.strip_suffix("</div>") {
+        Some(open) => format!("{open}{appearance}</div>"),
+        None => format!("{settings}<div class=cols>{appearance}</div>"),
+    };
     let body = format!(
-        "<p>{}<br>{}</p>{settings}{appearance}",
+        "<p>{}<br>{}</p>{settings}",
         escape(&name),
         escape(&email)
     );
@@ -308,8 +311,8 @@ fn look_cookie(appearance: &str, theme: &str) -> String {
 
 #[derive(Deserialize)]
 struct Look {
-    appearance: String,
-    theme: String,
+    appearance: Option<String>,
+    theme: Option<String>,
 }
 
 async fn update_look(State(app): State<App>, headers: HeaderMap, Form(f): Form<Look>) -> Response {
@@ -325,12 +328,15 @@ async fn update_look(State(app): State<App>, headers: HeaderMap, Form(f): Form<L
         }
     }
     let Some(uid) = uid else { return Redirect::to("/login?msg=session").into_response() };
-    let known = APPEARANCES.iter().any(|(v, _)| *v == f.appearance) && THEMES.iter().any(|(v, _)| *v == f.theme);
-    if !known || !keys.save_look(&uid, &f.appearance, &f.theme).await {
+    let Some((mode, accent)) = keys.look(&uid).await else { return failed() };
+    let mode = f.appearance.unwrap_or(mode);
+    let accent = f.theme.unwrap_or(accent);
+    let known = APPEARANCES.iter().any(|(v, _)| *v == mode) && THEMES.iter().any(|(v, _)| *v == accent);
+    if !known || !keys.save_look(&uid, &mode, &accent).await {
         return failed();
     }
     (
-        AppendHeaders([(header::SET_COOKIE, look_cookie(&f.appearance, &f.theme))]),
+        AppendHeaders([(header::SET_COOKIE, look_cookie(&mode, &accent))]),
         Redirect::to("/profile?msg=look"),
     )
         .into_response()
