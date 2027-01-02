@@ -136,7 +136,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route("/passkey/login/start", post(passkey::login_start))
         .route("/passkey/login/finish", post(passkey::login_finish))
         .route("/passkey/remove", post(passkey::remove))
-        .with_state(state);
+        .with_state(state.clone());
+    tokio::spawn(push::daily(state));
 
     let port = env::var("PORT").unwrap_or_else(|_| "3000".into());
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?;
@@ -269,7 +270,7 @@ async fn home(State(app): State<App>, uri: Uri, headers: HeaderMap, Query(q): Qu
             };
             let notifications = if app.passkeys.is_some() {
                 "<section><h2>Notifications</h2><label class=switch>Phone notifications<input type=checkbox role=switch id=push-toggle></label>\
-<button type=button id=push-test class=quiet hidden>Send test</button><p id=push-status role=status></p><script src=/push.js defer></script></section>"
+<p>A daily summary arrives at midnight.</p><button type=button id=push-test class=quiet hidden>Send test</button><p id=push-status role=status></p><script src=/push.js defer></script></section>"
             } else {
                 ""
             };

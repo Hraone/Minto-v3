@@ -1,4 +1,4 @@
-use crate::App;
+use crate::{accounts::rupees, App};
 use axum::{extract::State, http::{HeaderMap, StatusCode}, response::{IntoResponse, Response}, Json};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use openssl::{ec::{EcGroup, EcKey}, nid::Nid};
@@ -152,5 +152,54 @@ pub async fn test(State(app): State<App>, headers: HeaderMap, _: Json<serde_json
     match send(&app, db, &user, "Minto", "Notifications are working.").await {
         Some(sent) if sent > 0 => Json(json!({ "sent": sent })).into_response(),
         _ => StatusCode::BAD_GATEWAY.into_response(),
+    }
+}
+
+const DUE: &str = "SELECT ((now() AT TIME ZONE 'Asia/Kolkata') - interval '1 day')::date::text
+    WHERE extract(hour FROM now() AT TIME ZONE 'Asia/Kolkata') = 0";
+
+async fn digest(app: &App, db: &PgPool) -> Result<(), sqlx::Error> {
+    let Some(day) = sqlx::query_scalar::<_, String>(DUE).fetch_optional(db).await? else { return Ok(()) };
+    let users: Vec<String> = sqlx::query_scalar(
+        "INSERT INTO minto_digest (user_id, day)
+         SELECT DISTINCT t.user_id, $1::date FROM minto_transactions t
+         WHERE t.spent_on = $1::date AND ((t.kind = 'expense' AND t.direction = 'out') OR t.kind = 'income')
+         AND EXISTS (SELECT 1 FROM minto_push p WHERE p.user_id = t.user_id)
+         ON CONFLICT DO NOTHING RETURNING user_id",
+    )
+    .bind(&day)
+    .fetch_all(db)
+    .await?;
+    for user in users {
+        let totals = sqlx::query(
+            "SELECT kind, sum(amount)::text AS total, count(*) AS entries FROM minto_transactions
+             WHERE user_id = $1 AND spent_on = $2::date AND ((kind = 'expense' AND direction = 'out') OR kind = 'income')
+             GROUP BY kind ORDER BY kind",
+        )
+        .bind(&user)
+        .bind(&day)
+        .fetch_all(db)
+        .await?;
+        for row in totals {
+            let (title, verb) = match row.get::<String, _>("kind").as_str() {
+                "income" => ("Daily income", "received"),
+                _ => ("Daily expenses", "spent"),
+            };
+            let count: i64 = row.get("entries");
+            let noun = if count == 1 { "entry" } else { "entries" };
+            let body = format!("{} {verb} yesterday in {count} {noun}.", rupees(&row.get::<String, _>("total")));
+            send(app, db, &user, title, &body).await;
+        }
+    }
+    Ok(())
+}
+
+pub async fn daily(app: App) {
+    let Some(keys) = app.passkeys.clone() else { return };
+    loop {
+        if let Err(e) = digest(&app, &keys.db).await {
+            eprintln!("Daily summary failed: {e}");
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
     }
 }

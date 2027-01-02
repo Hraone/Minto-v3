@@ -42,6 +42,7 @@ const SCHEMA: &str = "
 ALTER TABLE minto_sessions ADD COLUMN IF NOT EXISTS user_id TEXT;
 UPDATE minto_sessions s SET user_id = p.user_id FROM minto_passkeys p WHERE s.user_id IS NULL AND p.credential_id = s.credential_id;
 ALTER TABLE minto_sessions DROP CONSTRAINT IF EXISTS minto_sessions_credential_id_fkey;
+CREATE TABLE IF NOT EXISTS minto_digest (user_id TEXT NOT NULL, day DATE NOT NULL, PRIMARY KEY (user_id, day));
 CREATE TABLE IF NOT EXISTS minto_seen (user_id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS minto_profile (
     user_id TEXT PRIMARY KEY,
