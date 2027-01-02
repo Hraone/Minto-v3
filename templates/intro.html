@@ -16,11 +16,17 @@ nav{display:flex;align-items:center;gap:16px}
 a{color:var(--fg);text-decoration:none;font-weight:600}
 .button{background:var(--fg);color:var(--card);padding:10px 18px;border-radius:999px;transition:.2s ease}
 .button:hover{transform:translateY(-1px);box-shadow:0 8px 20px rgba(128,128,128,.35)}
-main{flex:1;display:grid;place-content:center;justify-items:center;text-align:center;padding:32px 20px;animation:rise .6s ease both}
+main{flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:32px 20px;animation:rise .6s ease both}
 h1{font-size:clamp(36px,8vw,64px);letter-spacing:-1.5px;margin:0 0 16px}
 p{font-size:18px;max-width:460px;margin:0 0 28px;opacity:.7}
+section{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;width:100%;max-width:860px;margin-top:56px}
+article{background:var(--card);border-radius:18px;padding:24px;box-shadow:0 20px 60px rgba(0,0,0,.08);transition:.2s ease}
+article:hover{transform:translateY(-3px)}
+h2{font-size:18px;margin:0 0 8px}
+article p{font-size:14px;margin:0}
+@media(max-width:700px){section{grid-template-columns:1fr}}
 @keyframes rise{from{opacity:0;transform:translateY(16px)}}
-@media(prefers-reduced-motion:reduce){main{animation:none}.button{transition:none}.button:hover{transform:none}}
+@media(prefers-reduced-motion:reduce){main{animation:none}.button{transition:none}.button:hover{transform:none}article{transition:none}article:hover{transform:none}}
 </style>
 </head>
 <body>
@@ -30,8 +36,16 @@ p{font-size:18px;max-width:460px;margin:0 0 28px;opacity:.7}
 </header>
 <main>
 <h1>Your money,<br>made simple.</h1>
-<p>Minto is an expense tracker for your everyday spending and your trips.</p>
+<p>Minto helps you track everyday spending and split trip costs.</p>
 <a class="button" href="/register">Get started</a>
+<section>
+<article><h2>Record</h2><p>Add income, expenses and transfers.</p></article>
+<article><h2>Plan</h2><p>Set budgets and see what’s safe to spend.</p></article>
+<article><h2>Review</h2><p>Understand where your money goes.</p></article>
+<article><h2>Personal</h2><p>Your accounts, cards and investments.</p></article>
+<article><h2>Trip</h2><p>Shared expenses, and who owes whom.</p></article>
+<article><h2>Private</h2><p>Your records are tied to your own account.</p></article>
+</section>
 </main>
 </body>
 </html>
