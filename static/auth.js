@@ -33,6 +33,7 @@ document.querySelectorAll('input:not([type=hidden]):not([type=checkbox])').forEa
 });
 
 addEventListener('submit', e => {
+  if (e.defaultPrevented) return;
   document.body.classList.add('busy');
   e.target.querySelectorAll('button:not([type=button])').forEach(b => b.disabled = true);
 });

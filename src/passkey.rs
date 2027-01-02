@@ -50,6 +50,24 @@ CREATE TABLE IF NOT EXISTS minto_look (
     appearance TEXT NOT NULL,
     theme TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS minto_accounts (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('savings', 'cash', 'credit_card')),
+    name TEXT NOT NULL,
+    digits TEXT,
+    digits_position TEXT NOT NULL DEFAULT 'last',
+    balance NUMERIC(14,2) NOT NULL DEFAULT 0,
+    min_balance NUMERIC(14,2) NOT NULL DEFAULT 0,
+    upi_id TEXT,
+    credit_limit NUMERIC(14,2),
+    statement_date DATE,
+    billed_amount NUMERIC(14,2) NOT NULL DEFAULT 0,
+    statement_day SMALLINT CHECK (statement_day BETWEEN 1 AND 31),
+    due_days SMALLINT CHECK (due_days BETWEEN 0 AND 60),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS minto_accounts_user_idx ON minto_accounts (user_id);
 CREATE TABLE IF NOT EXISTS minto_config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS minto_push (
     endpoint TEXT PRIMARY KEY,

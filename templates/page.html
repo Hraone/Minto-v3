@@ -67,6 +67,9 @@ nav div{display:flex;align-items:center;gap:18px}
 label.check{display:flex;gap:8px;align-items:flex-start;font-weight:400}
 label.check input{width:16px;height:16px;flex:none;margin:2px 0 0;accent-color:var(--mint)}
 input[readonly]{color:var(--muted)}
+fieldset{border:0;padding:0;margin:0;min-width:0}
+dialog .quiet{margin-top:10px}
+@media(max-width:480px){nav{padding:0 14px}nav div{gap:12px;font-size:14px}nav a:first-child{font-size:0;gap:0}}
 dialog{width:min(400px,calc(100% - 32px));border:1px solid var(--line);border-radius:var(--r);padding:24px;background:var(--card);color:var(--fg)}
 dialog::backdrop{background:rgba(0,0,0,.5)}
 dialog h2{margin:0;padding:0;border:0}

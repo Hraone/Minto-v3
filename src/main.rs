@@ -1,3 +1,4 @@
+mod accounts;
 mod passkey;
 mod push;
 
@@ -14,7 +15,7 @@ use std::{env, error::Error, time::Duration};
 
 const COOKIE: &str = "minto_session";
 
-const NAV: &str = r#"<nav><div><a href="/home"><picture><source srcset="/logo-dark.svg" media="(prefers-color-scheme: dark)"><img src="/logo-light.svg" alt=""></picture>Minto</a><a href="/profile">Profile</a></div><form method="post" action="/logout"><button class="quiet">Log out</button></form></nav>"#;
+const NAV: &str = r#"<nav><div><a href="/home"><picture><source srcset="/logo-dark.svg" media="(prefers-color-scheme: dark)"><img src="/logo-light.svg" alt=""></picture>Minto</a><a href="/accounts">Accounts</a><a href="/profile">Profile</a></div><form method="post" action="/logout"><button class="quiet">Log out</button></form></nav>"#;
 
 #[derive(Clone)]
 struct App {
@@ -100,6 +101,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route("/login", get(login_page).post(login))
         .route("/register", get(register_page).post(register))
         .route("/logout", post(logout))
+        .route("/accounts", get(accounts::list).post(accounts::add))
+        .route("/accounts/remove", post(accounts::remove))
+        .route("/accounts.js", get(|| async { asset("text/javascript", include_str!("../static/accounts.js").as_bytes()) }))
         .route("/push/key", get(push::key))
         .route("/push/subscribe", post(push::subscribe))
         .route("/push/unsubscribe", post(push::unsubscribe))
@@ -150,6 +154,9 @@ fn page(title: &str, msg: Option<&str>, body: &str) -> Html<String> {
         Some("verified") => "Email verified. You can log in.",
         Some("badlink") => "That verification link is invalid or expired. Request a new one.",
         Some("session") => "Your session ended. Log in again.",
+        Some("added") => "Account added.",
+        Some("removed") => "Account removed.",
+        Some("badaccount") => "Could not save the account. Check the values.",
         Some("look") => "Appearance saved.",
         Some("saved") => "Details saved.",
         Some("badphone") => "Enter a valid mobile number, 7 to 15 digits.",
@@ -166,7 +173,7 @@ fn page(title: &str, msg: Option<&str>, body: &str) -> Html<String> {
         _ => "",
     };
     let body = format!("<p role=status>{note}</p>{body}");
-    Html(include_str!("../templates/page.html").replace("{{script}}", include_str!("../static/auth.js")).replace("{{class}}", if title == "Profile" || title == "Home" { "app" } else { "" }).replace("{{nav}}", if title == "Profile" || title == "Home" { NAV } else { "" }).replace("{{title}}", title).replace("{{body}}", &body))
+    Html(include_str!("../templates/page.html").replace("{{script}}", include_str!("../static/auth.js")).replace("{{class}}", if ["Profile", "Home", "Accounts"].contains(&title) { "app" } else { "" }).replace("{{nav}}", if ["Profile", "Home", "Accounts"].contains(&title) { NAV } else { "" }).replace("{{title}}", title).replace("{{body}}", &body))
 }
 
 async fn call(app: &App, path: &str, cookie: Option<&str>, body: Value) -> Option<reqwest::Response> {
