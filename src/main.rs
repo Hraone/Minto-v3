@@ -93,9 +93,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route("/register", get(register_page).post(register))
         .route("/logout", post(logout))
         .route("/verify", get(verify_page).post(verify))
-        .route("/auth.js", get(|| async {
-            ([(header::CONTENT_TYPE, "text/javascript")], include_str!("../static/auth.js"))
-        }))
         .route("/forgot-password", get(forgot_page).post(forgot))
         .route("/reset-password", get(reset_page).post(reset))
         .route("/passkey.js", get(|| async {
@@ -144,7 +141,7 @@ fn page(title: &str, msg: Option<&str>, body: &str) -> Html<String> {
         _ => "",
     };
     let body = format!("<p role=status>{note}</p>{body}");
-    Html(include_str!("../templates/page.html").replace("{{title}}", title).replace("{{body}}", &body))
+    Html(include_str!("../templates/page.html").replace("{{script}}", include_str!("../static/auth.js")).replace("{{title}}", title).replace("{{body}}", &body))
 }
 
 async fn call(app: &App, path: &str, cookie: Option<&str>, body: Value) -> Option<reqwest::Response> {
@@ -199,7 +196,7 @@ async fn home(State(app): State<App>, headers: HeaderMap) -> Response {
     let biometric = if app.passkeys.is_some() && password_login {
         "<button type=button data-passkey=enable>Enable biometric login</button>\
 <button type=button data-passkey=disable>Turn off biometric login</button>\
-<p id=passkey-status role=status></p><script src=/passkey.js></script>"
+<p id=passkey-status role=status></p><script src=/passkey.js defer></script>"
     } else {
         ""
     };
@@ -213,7 +210,7 @@ async fn home(State(app): State<App>, headers: HeaderMap) -> Response {
 async fn login_page(State(app): State<App>, Query(q): Query<Flash>) -> Html<String> {
     let biometric = if app.passkeys.is_some() {
         "<button type=button data-passkey=signIn>Use fingerprint or face</button>\
-<p id=passkey-status role=status></p><script src=/passkey.js></script>"
+<p id=passkey-status role=status></p><script src=/passkey.js defer></script>"
     } else {
         ""
     };
