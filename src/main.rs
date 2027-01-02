@@ -74,6 +74,10 @@ fn svg(data: &'static str) -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "image/svg+xml")], data)
 }
 
+fn intro() -> Html<&'static str> {
+    Html(include_str!("../templates/intro.html"))
+}
+
 fn escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
@@ -119,7 +123,7 @@ fn cookie(app: &App, value: &str, age: u32) -> String {
 
 async fn home(State(app): State<App>, headers: HeaderMap) -> Response {
     let Some(token) = session(&headers) else {
-        return Redirect::to("/login").into_response();
+        return intro().into_response();
     };
     let res = app.http.get(format!("{}/get-session", app.auth)).header("Cookie", token).send().await;
     let data: Value = match res {
@@ -127,11 +131,12 @@ async fn home(State(app): State<App>, headers: HeaderMap) -> Response {
         _ => return (StatusCode::BAD_GATEWAY, "Auth service unavailable").into_response(),
     };
     let Some(email) = data["user"]["email"].as_str() else {
-        return Redirect::to("/login").into_response();
+        return intro().into_response();
     };
+    let name = data["user"]["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(email);
     let body = format!(
-        "<p>Signed in as {}</p><form method=post action=/logout><button>Log out</button></form>",
-        escape(email)
+        "<p>Welcome, {}</p><form method=post action=/logout><button>Log out</button></form>",
+        escape(name)
     );
     page("Minto", None, &body).into_response()
 }

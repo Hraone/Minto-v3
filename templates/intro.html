@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Minto · Your money, made simple</title>
+<style>
+:root{color-scheme:light dark;--bg:#f5f5f7;--card:#fff;--fg:#1d1d1f;--line:#d2d2d7}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--fg:#f5f5f7;--line:#3a3a3c}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:18px}
+.brand img{width:32px;height:32px}
+nav{display:flex;align-items:center;gap:16px}
+a{color:var(--fg);text-decoration:none;font-weight:600}
+.button{background:var(--fg);color:var(--card);padding:10px 18px;border-radius:999px;transition:.2s ease}
+.button:hover{transform:translateY(-1px);box-shadow:0 8px 20px rgba(128,128,128,.35)}
+main{flex:1;display:grid;place-content:center;justify-items:center;text-align:center;padding:32px 20px;animation:rise .6s ease both}
+h1{font-size:clamp(36px,8vw,64px);letter-spacing:-1.5px;margin:0 0 16px}
+p{font-size:18px;max-width:460px;margin:0 0 28px;opacity:.7}
+@keyframes rise{from{opacity:0;transform:translateY(16px)}}
+@media(prefers-reduced-motion:reduce){main{animation:none}.button{transition:none}.button:hover{transform:none}}
+</style>
+</head>
+<body>
+<header>
+<span class="brand"><picture><source srcset="/logo-dark.svg" media="(prefers-color-scheme: dark)"><img src="/logo-light.svg" alt=""></picture>Minto</span>
+<nav><a href="/login">Log in</a><a class="button" href="/register">Register</a></nav>
+</header>
+<main>
+<h1>Your money,<br>made simple.</h1>
+<p>Minto is an expense tracker for your everyday spending and your trips.</p>
+<a class="button" href="/register">Get started</a>
+</main>
+</body>
+</html>
