@@ -39,6 +39,11 @@ pub struct User {
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS minto_seen (user_id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS minto_profile (
+    user_id TEXT PRIMARY KEY,
+    phone TEXT NOT NULL DEFAULT '',
+    share_phone BOOLEAN NOT NULL DEFAULT false
+);
 CREATE TABLE IF NOT EXISTS minto_config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS minto_push (
     endpoint TEXT PRIMARY KEY,
@@ -122,6 +127,30 @@ impl Passkeys {
             .execute(&self.db)
             .await
             .is_ok_and(|r| r.rows_affected() == 1)
+    }
+
+    pub async fn phone(&self, user_id: &str) -> (String, bool) {
+        sqlx::query("SELECT phone, share_phone FROM minto_profile WHERE user_id = $1")
+            .bind(user_id)
+            .fetch_optional(&self.db)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|r| Some((r.try_get("phone").ok()?, r.try_get("share_phone").ok()?)))
+            .unwrap_or_default()
+    }
+
+    pub async fn save_phone(&self, user_id: &str, phone: &str, share: bool) -> bool {
+        sqlx::query(
+            "INSERT INTO minto_profile (user_id, phone, share_phone) VALUES ($1, $2, $3)
+             ON CONFLICT (user_id) DO UPDATE SET phone = $2, share_phone = $3",
+        )
+        .bind(user_id)
+        .bind(phone)
+        .bind(share)
+        .execute(&self.db)
+        .await
+        .is_ok()
     }
 
     pub async fn count(&self, user_id: &str) -> i64 {

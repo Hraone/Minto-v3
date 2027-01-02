@@ -14,7 +14,7 @@ use std::{env, error::Error, time::Duration};
 
 const COOKIE: &str = "minto_session";
 
-const NAV: &str = r#"<nav><a href="/home"><picture><source srcset="/logo-dark.svg" media="(prefers-color-scheme: dark)"><img src="/logo-light.svg" alt=""></picture>Minto</a><div><a href="/profile">Profile</a><form method="post" action="/logout"><button class="quiet">Log out</button></form></div></nav>"#;
+const NAV: &str = r#"<nav><div><a href="/home"><picture><source srcset="/logo-dark.svg" media="(prefers-color-scheme: dark)"><img src="/logo-light.svg" alt=""></picture>Minto</a><a href="/profile">Profile</a></div><form method="post" action="/logout"><button class="quiet">Log out</button></form></nav>"#;
 
 #[derive(Clone)]
 struct App {
@@ -149,7 +149,8 @@ fn page(title: &str, msg: Option<&str>, body: &str) -> Html<String> {
         Some("verified") => "Email verified. You can log in.",
         Some("badlink") => "That verification link is invalid or expired. Request a new one.",
         Some("session") => "Your session ended. Log in again.",
-        Some("saved") => "Name updated.",
+        Some("saved") => "Details saved.",
+        Some("badphone") => "Enter a valid mobile number, 7 to 15 digits.",
         Some("changed") => "Password changed.",
         Some("badpass") => "Could not change it. Check your current password.",
         Some("resent") => "If that email needs verification, a new link is on its way.",
@@ -241,14 +242,28 @@ async fn home(State(app): State<App>, uri: Uri, headers: HeaderMap, Query(q): Qu
             } else {
                 ""
             };
+            let contact = match &app.passkeys {
+                Some(keys) => {
+                    let (phone, share) = keys.phone(&id).await;
+                    format!(
+                        "<input name=phone type=tel placeholder=\"Mobile number\" value=\"{}\" autocomplete=tel maxlength=20>\
+<label class=check><input type=checkbox name=share{}> Share my phone number with accepted friends</label>",
+                        escape(&phone),
+                        if share { " checked" } else { "" }
+                    )
+                }
+                None => String::new(),
+            };
             format!(
-                "<div class=cols><section><h2>Your details</h2><form method=post action=/profile/name><input name=name placeholder=Name value=\"{}\" autocomplete=name maxlength=80 required><button>Save name</button></form></section>\
+                "<div class=cols><section><h2>Your details</h2><form method=post action=/profile/name><input name=name placeholder=Name value=\"{}\" autocomplete=name maxlength=80 required>\
+<input name=account type=email placeholder=Email value=\"{}\" readonly><p>Email can’t be changed.</p>{contact}<button>Save details</button></form></section>\
 {toggle}<section><h2>Password</h2><button type=button onclick=\"document.getElementById('password-dialog').showModal()\">Change password</button>\
 <dialog id=password-dialog><h2>Change password</h2><form method=post action=/profile/password>\
 <input name=current type=password placeholder=\"Current password\" autocomplete=current-password required>\
 <input name=password type=password placeholder=\"New password\" minlength=8 autocomplete=new-password required>\
 <button>Change password</button></form><p>Changing it turns off biometric login.</p><form method=dialog><button class=quiet>Cancel</button></form></dialog></section>{notifications}</div>",
-                escape(&name)
+                escape(&name),
+                escape(&email)
             )
         }
         None => "<p>To edit your profile, log out and log in with your password.</p>".to_string(),
@@ -262,8 +277,10 @@ async fn home(State(app): State<App>, uri: Uri, headers: HeaderMap, Query(q): Qu
 }
 
 #[derive(Deserialize)]
-struct Name {
+struct Details {
     name: String,
+    phone: Option<String>,
+    share: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -272,11 +289,22 @@ struct Change {
     password: String,
 }
 
-async fn update_name(State(app): State<App>, headers: HeaderMap, Form(f): Form<Name>) -> Redirect {
+async fn update_name(State(app): State<App>, headers: HeaderMap, Form(f): Form<Details>) -> Redirect {
     let Some(token) = read_cookie(&headers, COOKIE) else { return Redirect::to("/login?msg=session") };
     let name = f.name.trim();
     if name.is_empty() {
         return Redirect::to("/profile?msg=error");
+    }
+    let phone: String = f.phone.unwrap_or_default().chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
+    let digits = phone.strip_prefix('+').unwrap_or(&phone);
+    if !phone.is_empty() && !((7..=15).contains(&digits.len()) && digits.chars().all(|c| c.is_ascii_digit())) {
+        return Redirect::to("/profile?msg=badphone");
+    }
+    if let Some(keys) = &app.passkeys {
+        let Ok(Some(user)) = app.neon_user(&headers).await else { return Redirect::to("/login?msg=session") };
+        if !keys.save_phone(&user.id, &phone, f.share.is_some()).await {
+            return Redirect::to("/profile?msg=error");
+        }
     }
     match call(&app, "/update-user", Some(&token), json!({ "name": name })).await {
         Some(r) if r.status().is_success() => Redirect::to("/profile?msg=saved"),
