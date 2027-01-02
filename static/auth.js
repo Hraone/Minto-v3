@@ -72,3 +72,10 @@ document.querySelector('form[action="/logout"]')?.addEventListener('submit', asy
   } catch {}
   form.submit();
 });
+
+const mark = () => document.querySelectorAll('.links a').forEach(a => {
+  const here = a.pathname === location.pathname && a.hash === location.hash;
+  here ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+});
+addEventListener('hashchange', mark);
+mark();
