@@ -1,0 +1,248 @@
+use crate::{cookie, read_cookie, App};
+use axum::{
+    extract::State,
+    http::{header, HeaderMap, StatusCode},
+    response::{AppendHeaders, IntoResponse, Response},
+    Json,
+};
+use serde_json::json;
+use sqlx::{postgres::PgPoolOptions, PgPool, Row};
+use std::{
+    collections::HashMap,
+    env,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use uuid::Uuid;
+use webauthn_rs::prelude::*;
+
+pub const SESSION: &str = "minto_passkey";
+const CHALLENGE: &str = "minto_challenge";
+const WEEK: u32 = 604800;
+
+enum Pending {
+    Register(String, PasskeyRegistration),
+    Login(DiscoverableAuthentication),
+}
+
+#[derive(Clone)]
+pub struct Passkeys {
+    db: PgPool,
+    webauthn: Arc<Webauthn>,
+    pending: Arc<Mutex<HashMap<String, (Instant, Pending)>>>,
+}
+
+pub struct User {
+    pub name: String,
+    pub email: String,
+}
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS minto_passkeys (
+    credential_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    data TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS minto_sessions (
+    token_hash BYTEA PRIMARY KEY,
+    credential_id TEXT NOT NULL REFERENCES minto_passkeys ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at TIMESTAMPTZ NOT NULL
+);
+";
+
+impl Passkeys {
+    pub async fn from_env(app_url: &str) -> Option<Self> {
+        let database = env::var("DATABASE_URL").ok().filter(|v| !v.is_empty())?;
+        let setup = async {
+            let origin = Url::parse(app_url)?;
+            let host = origin.host_str().ok_or("APP_URL has no host")?.to_string();
+            let webauthn = WebauthnBuilder::new(&host, &origin)?.rp_name("Minto").build()?;
+            let db = PgPoolOptions::new()
+                .max_connections(5)
+                .acquire_timeout(Duration::from_secs(10))
+                .connect(&database)
+                .await?;
+            sqlx::raw_sql(SCHEMA).execute(&db).await?;
+            Ok::<_, Box<dyn std::error::Error>>(Self {
+                db,
+                webauthn: Arc::new(webauthn),
+                pending: Arc::default(),
+            })
+        };
+        setup.await.map_err(|e| eprintln!("Biometric login disabled: {e}")).ok()
+    }
+
+    fn remember(&self, state: Pending) -> Option<String> {
+        let id = Uuid::new_v4().to_string();
+        let mut map = self.pending.lock().ok()?;
+        map.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(300));
+        if map.len() >= 1000 {
+            return None;
+        }
+        map.insert(id.clone(), (Instant::now(), state));
+        Some(id)
+    }
+
+    fn take(&self, headers: &HeaderMap) -> Option<Pending> {
+        let id = read_cookie(headers, CHALLENGE)?;
+        let (at, state) = self.pending.lock().ok()?.remove(&id)?;
+        (at.elapsed() < Duration::from_secs(300)).then_some(state)
+    }
+
+    pub async fn user(&self, token: &str) -> Option<User> {
+        let row = sqlx::query(
+            r#"SELECT u.name, u.email FROM minto_sessions s
+               JOIN minto_passkeys p ON p.credential_id = s.credential_id
+               JOIN neon_auth."user" u ON u.id::text = p.user_id
+               WHERE s.token_hash = sha256(convert_to($1, 'UTF8')) AND s.expires_at > now()
+               AND NOT EXISTS (SELECT 1 FROM neon_auth.account a
+                   WHERE a."userId"::text = p.user_id AND a."providerId" = 'credential' AND a."updatedAt" > p.created_at)"#,
+        )
+        .bind(token)
+        .fetch_optional(&self.db)
+        .await
+        .map_err(|e| eprintln!("Passkey session check failed: {e}"))
+        .ok()??;
+        Some(User { name: row.try_get("name").ok()?, email: row.try_get("email").ok()? })
+    }
+
+    pub async fn end_session(&self, token: &str) {
+        let _ = sqlx::query("DELETE FROM minto_sessions WHERE token_hash = sha256(convert_to($1, 'UTF8'))")
+            .bind(token)
+            .execute(&self.db)
+            .await;
+    }
+}
+
+fn fail(status: StatusCode) -> Response {
+    status.into_response()
+}
+
+fn challenge(app: &App, id: String, options: impl serde::Serialize) -> Response {
+    (AppendHeaders([(header::SET_COOKIE, cookie(app, CHALLENGE, &id, 300))]), Json(options)).into_response()
+}
+
+pub async fn register_start(State(app): State<App>, headers: HeaderMap, _: Json<serde_json::Value>) -> Response {
+    let Some(keys) = &app.passkeys else { return fail(StatusCode::NOT_FOUND) };
+    let Ok(Some(user)) = app.neon_user(&headers).await else { return fail(StatusCode::UNAUTHORIZED) };
+    let Ok(uid) = Uuid::parse_str(&user.id) else { return fail(StatusCode::INTERNAL_SERVER_ERROR) };
+    let Ok((options, state)) = keys.webauthn.start_passkey_registration(uid, &user.email, &user.name, None) else {
+        return fail(StatusCode::INTERNAL_SERVER_ERROR);
+    };
+    match keys.remember(Pending::Register(user.id, state)) {
+        Some(id) => challenge(&app, id, options),
+        None => fail(StatusCode::TOO_MANY_REQUESTS),
+    }
+}
+
+pub async fn register_finish(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(credential): Json<RegisterPublicKeyCredential>,
+) -> Response {
+    let Some(keys) = &app.passkeys else { return fail(StatusCode::NOT_FOUND) };
+    let Ok(Some(user)) = app.neon_user(&headers).await else { return fail(StatusCode::UNAUTHORIZED) };
+    let Some(Pending::Register(owner, state)) = keys.take(&headers) else { return fail(StatusCode::BAD_REQUEST) };
+    if owner != user.id {
+        return fail(StatusCode::BAD_REQUEST);
+    }
+    let Ok(passkey) = keys.webauthn.finish_passkey_registration(&credential, &state) else {
+        return fail(StatusCode::BAD_REQUEST);
+    };
+    let Ok(data) = serde_json::to_string(&passkey) else { return fail(StatusCode::INTERNAL_SERVER_ERROR) };
+    let saved = sqlx::query("INSERT INTO minto_passkeys (credential_id, user_id, data) VALUES ($1, $2, $3)")
+        .bind(&credential.id)
+        .bind(&user.id)
+        .bind(data)
+        .execute(&keys.db)
+        .await;
+    match saved {
+        Ok(_) => Json(json!({})).into_response(),
+        Err(e) => {
+            eprintln!("Saving passkey failed: {e}");
+            fail(StatusCode::INTERNAL_SERVER_ERROR)
+        }
+    }
+}
+
+pub async fn remove(State(app): State<App>, headers: HeaderMap, _: Json<serde_json::Value>) -> Response {
+    let Some(keys) = &app.passkeys else { return fail(StatusCode::NOT_FOUND) };
+    let Ok(Some(user)) = app.neon_user(&headers).await else { return fail(StatusCode::UNAUTHORIZED) };
+    match sqlx::query("DELETE FROM minto_passkeys WHERE user_id = $1").bind(user.id).execute(&keys.db).await {
+        Ok(_) => Json(json!({})).into_response(),
+        Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+
+pub async fn login_start(State(app): State<App>, _: Json<serde_json::Value>) -> Response {
+    let Some(keys) = &app.passkeys else { return fail(StatusCode::NOT_FOUND) };
+    let Ok((options, state)) = keys.webauthn.start_discoverable_authentication() else {
+        return fail(StatusCode::INTERNAL_SERVER_ERROR);
+    };
+    match keys.remember(Pending::Login(state)) {
+        Some(id) => challenge(&app, id, json!({ "publicKey": options.public_key })),
+        None => fail(StatusCode::TOO_MANY_REQUESTS),
+    }
+}
+
+pub async fn login_finish(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(credential): Json<PublicKeyCredential>,
+) -> Response {
+    let Some(keys) = &app.passkeys else { return fail(StatusCode::NOT_FOUND) };
+    let Some(Pending::Login(state)) = keys.take(&headers) else { return fail(StatusCode::BAD_REQUEST) };
+    let Ok((uid, _)) = keys.webauthn.identify_discoverable_authentication(&credential) else {
+        return fail(StatusCode::UNAUTHORIZED);
+    };
+    let row = sqlx::query(
+        r#"SELECT p.data FROM minto_passkeys p
+           WHERE p.credential_id = $1 AND p.user_id = $2
+           AND NOT EXISTS (SELECT 1 FROM neon_auth.account a
+               WHERE a."userId"::text = p.user_id AND a."providerId" = 'credential' AND a."updatedAt" > p.created_at)"#,
+    )
+    .bind(&credential.id)
+    .bind(uid.to_string())
+    .fetch_optional(&keys.db)
+    .await;
+    let row = match row {
+        Ok(Some(row)) => row,
+        Ok(None) => return fail(StatusCode::UNAUTHORIZED),
+        Err(e) => {
+            eprintln!("Passkey lookup failed: {e}");
+            return fail(StatusCode::INTERNAL_SERVER_ERROR);
+        }
+    };
+    let Some(mut passkey) = row.try_get::<String, _>("data").ok().and_then(|d| serde_json::from_str::<Passkey>(&d).ok())
+    else {
+        return fail(StatusCode::INTERNAL_SERVER_ERROR);
+    };
+    let Ok(result) = keys.webauthn.finish_discoverable_authentication(&credential, state, &[(&passkey).into()]) else {
+        return fail(StatusCode::UNAUTHORIZED);
+    };
+    passkey.update_credential(&result);
+    let Ok(data) = serde_json::to_string(&passkey) else { return fail(StatusCode::INTERNAL_SERVER_ERROR) };
+    let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let saved = async {
+        sqlx::query("UPDATE minto_passkeys SET data = $1 WHERE credential_id = $2")
+            .bind(data)
+            .bind(&credential.id)
+            .execute(&keys.db)
+            .await?;
+        sqlx::query("DELETE FROM minto_sessions WHERE expires_at <= now()").execute(&keys.db).await?;
+        sqlx::query(
+            "INSERT INTO minto_sessions (token_hash, credential_id, expires_at)
+             VALUES (sha256(convert_to($1, 'UTF8')), $2, now() + interval '7 days')",
+        )
+        .bind(&token)
+        .bind(&credential.id)
+        .execute(&keys.db)
+        .await
+    };
+    if saved.await.is_err() {
+        return fail(StatusCode::INTERNAL_SERVER_ERROR);
+    }
+    (AppendHeaders([(header::SET_COOKIE, cookie(&app, SESSION, &token, WEEK))]), Json(json!({}))).into_response()
+}

@@ -1,3 +1,5 @@
+mod passkey;
+
 use axum::{
     extract::{Form, Query, State},
     http::{header, HeaderMap, StatusCode},
@@ -16,6 +18,32 @@ struct App {
     http: reqwest::Client,
     auth: String,
     url: String,
+    passkeys: Option<passkey::Passkeys>,
+}
+
+struct NeonUser {
+    id: String,
+    name: String,
+    email: String,
+}
+
+impl App {
+    async fn neon_user(&self, headers: &HeaderMap) -> Result<Option<NeonUser>, ()> {
+        let Some(token) = read_cookie(headers, COOKIE) else {
+            return Ok(None);
+        };
+        let res = self.http.get(format!("{}/get-session", self.auth)).header("Cookie", token).send().await;
+        let data: Value = match res {
+            Ok(r) if r.status().is_success() => r.json().await.unwrap_or(Value::Null),
+            _ => return Err(()),
+        };
+        let user = &data["user"];
+        let (Some(id), Some(email)) = (user["id"].as_str(), user["email"].as_str()) else {
+            return Ok(None);
+        };
+        let name = user["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(email);
+        Ok(Some(NeonUser { id: id.into(), name: name.into(), email: email.into() }))
+    }
 }
 
 #[derive(Deserialize)]
@@ -47,10 +75,12 @@ struct Flash {
 async fn main() -> Result<(), Box<dyn Error>> {
     dotenvy::dotenv().ok();
     let base = |key: &str| env::var(key).map(|v| v.trim_end_matches('/').to_string());
+    let url = base("APP_URL")?;
     let state = App {
         http: reqwest::Client::builder().timeout(Duration::from_secs(15)).build()?,
         auth: base("NEON_AUTH_BASE_URL")?,
-        url: base("APP_URL")?,
+        passkeys: passkey::Passkeys::from_env(&url).await,
+        url,
     };
 
     let router = Router::new()
@@ -64,6 +94,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route("/logout", post(logout))
         .route("/forgot-password", get(forgot_page).post(forgot))
         .route("/reset-password", get(reset_page).post(reset))
+        .route("/passkey.js", get(|| async {
+            ([(header::CONTENT_TYPE, "text/javascript")], include_str!("../static/passkey.js"))
+        }))
+        .route("/passkey/register/start", post(passkey::register_start))
+        .route("/passkey/register/finish", post(passkey::register_finish))
+        .route("/passkey/login/start", post(passkey::login_start))
+        .route("/passkey/login/finish", post(passkey::login_finish))
+        .route("/passkey/remove", post(passkey::remove))
         .with_state(state);
 
     let port = env::var("PORT").unwrap_or_else(|_| "3000".into());
@@ -108,47 +146,67 @@ async fn call(app: &App, path: &str, cookie: Option<&str>, body: Value) -> Optio
     req.send().await.ok()
 }
 
-fn session(headers: &HeaderMap) -> Option<String> {
+fn read_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     headers
         .get(header::COOKIE)?
         .to_str()
         .ok()?
         .split(';')
-        .find_map(|c| c.trim().strip_prefix("minto_session="))
+        .find_map(|c| c.trim().strip_prefix(name)?.strip_prefix('='))
         .map(str::to_string)
 }
 
-fn cookie(app: &App, value: &str, age: u32) -> String {
+fn cookie(app: &App, name: &str, value: &str, age: u32) -> String {
     let secure = if app.url.starts_with("https://") { "; Secure" } else { "" };
-    format!("{COOKIE}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={age}{secure}")
+    format!("{name}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={age}{secure}")
 }
 
 async fn home(State(app): State<App>, headers: HeaderMap) -> Response {
-    let Some(token) = session(&headers) else {
+    let neon = app.neon_user(&headers).await;
+    let password_login = matches!(neon, Ok(Some(_)));
+    let name = match neon {
+        Ok(Some(user)) => Some(if user.name.is_empty() { user.email } else { user.name }),
+        other => {
+            let mut found = None;
+            if let (Some(keys), Some(token)) = (&app.passkeys, read_cookie(&headers, passkey::SESSION)) {
+                found = keys.user(&token).await.map(|u| if u.name.is_empty() { u.email } else { u.name });
+            }
+            if found.is_none() && other.is_err() {
+                return (StatusCode::BAD_GATEWAY, "Auth service unavailable").into_response();
+            }
+            found
+        }
+    };
+    let Some(name) = name else {
         return intro().into_response();
     };
-    let res = app.http.get(format!("{}/get-session", app.auth)).header("Cookie", token).send().await;
-    let data: Value = match res {
-        Ok(r) if r.status().is_success() => r.json().await.unwrap_or(Value::Null),
-        _ => return (StatusCode::BAD_GATEWAY, "Auth service unavailable").into_response(),
+    let biometric = if app.passkeys.is_some() && password_login {
+        "<button type=button data-passkey=enable>Enable biometric login</button>\
+<button type=button data-passkey=disable>Turn off biometric login</button>\
+<p id=passkey-status role=status></p><script src=/passkey.js></script>"
+    } else {
+        ""
     };
-    let Some(email) = data["user"]["email"].as_str() else {
-        return intro().into_response();
-    };
-    let name = data["user"]["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(email);
     let body = format!(
-        "<p>Welcome, {}</p><form method=post action=/logout><button>Log out</button></form>",
-        escape(name)
+        "<p>Welcome, {}</p>{biometric}<form method=post action=/logout><button>Log out</button></form>",
+        escape(&name)
     );
     page("Minto", None, &body).into_response()
 }
 
-async fn login_page(Query(q): Query<Flash>) -> Html<String> {
-    page("Log in", q.msg.as_deref(), "<form method=post>\
+async fn login_page(State(app): State<App>, Query(q): Query<Flash>) -> Html<String> {
+    let biometric = if app.passkeys.is_some() {
+        "<button type=button data-passkey=signIn>Use fingerprint or face</button>\
+<p id=passkey-status role=status></p><script src=/passkey.js></script>"
+    } else {
+        ""
+    };
+    let form = "<form method=post>\
 <input name=email type=email placeholder=Email autocomplete=email required>\
 <input name=password type=password placeholder=Password autocomplete=current-password required>\
 <button>Log in</button></form>\
-<p><a href=/forgot-password>Forgot password?</a></p><p><a href=/register>Create account</a></p>")
+<p><a href=/forgot-password>Forgot password?</a></p><p><a href=/register>Create account</a></p>";
+    page("Log in", q.msg.as_deref(), &format!("{biometric}{form}"))
 }
 
 async fn login(State(app): State<App>, Form(f): Form<Credentials>) -> Response {
@@ -166,7 +224,10 @@ async fn login(State(app): State<App>, Form(f): Form<Credentials>) -> Response {
         .map(str::to_string);
     match token {
         Some(t) if status.is_success() => (
-            AppendHeaders([(header::SET_COOKIE, cookie(&app, &t, 604800))]),
+            AppendHeaders([
+                (header::SET_COOKIE, cookie(&app, COOKIE, &t, 604800)),
+                (header::SET_COOKIE, cookie(&app, passkey::SESSION, "", 0)),
+            ]),
             Redirect::to("/"),
         )
             .into_response(),
@@ -199,10 +260,17 @@ async fn register(State(app): State<App>, Form(f): Form<Credentials>) -> Redirec
 }
 
 async fn logout(State(app): State<App>, headers: HeaderMap) -> impl IntoResponse {
-    if let Some(token) = session(&headers) {
+    if let Some(token) = read_cookie(&headers, COOKIE) {
         call(&app, "/sign-out", Some(&token), json!({})).await;
     }
-    (AppendHeaders([(header::SET_COOKIE, cookie(&app, "", 0))]), Redirect::to("/login"))
+    if let (Some(keys), Some(token)) = (&app.passkeys, read_cookie(&headers, passkey::SESSION)) {
+        keys.end_session(&token).await;
+    }
+    let clear = [
+        (header::SET_COOKIE, cookie(&app, COOKIE, "", 0)),
+        (header::SET_COOKIE, cookie(&app, passkey::SESSION, "", 0)),
+    ];
+    (AppendHeaders(clear), Redirect::to("/login"))
 }
 
 async fn forgot_page(Query(q): Query<Flash>) -> Html<String> {
