@@ -18,7 +18,7 @@ use std::{env, error::Error, time::Duration};
 
 const COOKIE: &str = "minto_session";
 
-const NAV: &str = r#"<nav><div><a class="brand" href="/home"><picture><source srcset="/logo-dark.svg" media="(prefers-color-scheme: dark)"><img src="/logo-light.svg" alt=""></picture>Minto</a><span class="links"><a class="m" href="/home" aria-label="Home"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg></a><a class="d" href="/transactions">Transactions</a><a class="m" href="/transactions#recent" aria-label="History"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg></a><a class="m plus" href="/transactions" aria-label="Add transaction"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></a><a class="" href="/accounts" aria-label="Accounts"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18v12H3zM3 10h18"/></svg><span>Accounts</span></a><a class="" href="/profile" aria-label="Profile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 20c0-4 4-6 8-6s8 2 8 6"/></svg><span>Profile</span></a></span></div><form method="post" action="/logout"><button class="quiet" aria-label="Log out"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H5v16h4M15 8l4 4-4 4M19 12H9"/></svg><span>Log out</span></button></form></nav>"#;
+const NAV: &str = r#"<nav><div><a class="brand" href="/home"><picture><source srcset="/logo-dark.svg" media="(prefers-color-scheme: dark)"><img src="/logo-light.svg" alt=""></picture>Minto</a><span class="links"><a class="m" href="/home" aria-label="Home"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg></a><a class="d" href="/transactions">Transactions</a><a class="d" href="/recurring">Recurring</a><a class="m" href="/transactions#recent" aria-label="History"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg></a><a class="m plus" href="/transactions" aria-label="Add transaction"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></a><a class="" href="/accounts" aria-label="Accounts"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18v12H3zM3 10h18"/></svg><span>Accounts</span></a><a class="" href="/profile" aria-label="Profile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 20c0-4 4-6 8-6s8 2 8 6"/></svg><span>Profile</span></a></span></div><form method="post" action="/logout"><button class="quiet" aria-label="Log out"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H5v16h4M15 8l4 4-4 4M19 12H9"/></svg><span>Log out</span></button></form></nav>"#;
 
 #[derive(Clone)]
 struct App {
@@ -119,6 +119,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route("/transactions", get(transactions::list).post(transactions::add))
         .route("/transactions/new", get(|| async { Redirect::to("/transactions") }))
         .route("/recurring", get(recurring::list).post(recurring::add))
+        .route("/recurring/new", get(recurring::new_page))
         .route("/recurring/record", post(recurring::record))
         .route("/recurring/remove", post(recurring::remove))
         .route("/accounts/remove", post(accounts::remove))
@@ -199,7 +200,7 @@ fn page(title: &str, msg: Option<&str>, body: &str) -> Html<String> {
         _ => "",
     };
     let body = format!("<p role=status>{note}</p>{body}");
-    Html(include_str!("../templates/page.html").replace("{{script}}", include_str!("../static/auth.js")).replace("{{class}}", if ["Profile", "Home", "Accounts", "Add account", "Transactions", "Add transaction", "Recurring"].contains(&title) { "app" } else { "" }).replace("{{nav}}", if ["Profile", "Home", "Accounts", "Add account", "Transactions", "Add transaction", "Recurring"].contains(&title) { NAV } else { "" }).replace("{{title}}", title).replace("{{body}}", &body))
+    Html(include_str!("../templates/page.html").replace("{{script}}", include_str!("../static/auth.js")).replace("{{class}}", if ["Profile", "Home", "Accounts", "Add account", "Transactions", "Add transaction", "Recurring", "Add recurring"].contains(&title) { "app" } else { "" }).replace("{{nav}}", if ["Profile", "Home", "Accounts", "Add account", "Transactions", "Add transaction", "Recurring", "Add recurring"].contains(&title) { NAV } else { "" }).replace("{{title}}", title).replace("{{body}}", &body))
 }
 
 async fn call(app: &App, path: &str, cookie: Option<&str>, body: Value) -> Option<reqwest::Response> {
@@ -269,7 +270,7 @@ async fn home(State(app): State<App>, uri: Uri, headers: HeaderMap, Query(q): Qu
             }),
             None => String::new(),
         };
-        let body = format!("<p>Welcome, {}</p><p><a class=button href=/recurring>↻ Recurring</a></p>{data}", escape(&name));
+        let body = format!("<p>Welcome, {}</p><p class=phone><a class=button href=/recurring>↻ Recurring</a></p>{data}", escape(&name));
         return (AppendHeaders(saved), page("Home", q.msg.as_deref(), &body)).into_response();
     }
     let settings = match id {

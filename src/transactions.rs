@@ -231,6 +231,6 @@ pub async fn list(State(app): State<App>, headers: HeaderMap, Query(q): Query<Fl
         items = "<p>No transactions yet.</p>".into();
     }
     let Ok(entry) = form(&keys.db, &uid).await else { return page("Transactions", Some("error"), "").into_response() };
-    let body = format!("<p><a href=/recurring>↻ Recurring income and expenses</a></p>{entry}<h2 id=recent>Recent</h2>{items}");
+    let body = format!("{entry}<h2 id=recent>Recent</h2>{items}");
     page("Transactions", q.msg.as_deref(), &body).into_response()
 }

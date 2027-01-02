@@ -38,11 +38,7 @@ pub async fn list(State(app): State<App>, headers: HeaderMap, Query(q): Query<Fl
     .bind(&uid)
     .fetch_all(&keys.db)
     .await;
-    let accounts = sqlx::query("SELECT id, name FROM minto_accounts WHERE user_id = $1 ORDER BY created_at")
-        .bind(&uid)
-        .fetch_all(&keys.db)
-        .await;
-    let (Ok(items), Ok(accounts)) = (items, accounts) else { return page("Recurring", Some("error"), "").into_response() };
+    let Ok(items) = items else { return page("Recurring", Some("error"), "").into_response() };
 
     let mut list = String::new();
     for row in &items {
@@ -60,6 +56,22 @@ pub async fn list(State(app): State<App>, headers: HeaderMap, Query(q): Query<Fl
         );
     }
 
+    if list.is_empty() {
+        list = "<p>No recurring items yet.</p>".into();
+    }
+    let body = format!("<p><a class=button href=/recurring/new>Add recurring</a></p><div class=cols>{list}</div>");
+    page("Recurring", q.msg.as_deref(), &body).into_response()
+}
+
+pub async fn new_page(State(app): State<App>, headers: HeaderMap, Query(q): Query<Flash>) -> Response {
+    let Some(uid) = user_id(&app, &headers).await else { return Redirect::to("/login?msg=session").into_response() };
+    let Some(keys) = &app.passkeys else { return Redirect::to("/home").into_response() };
+    let accounts = sqlx::query("SELECT id, name FROM minto_accounts WHERE user_id = $1 ORDER BY created_at")
+        .bind(&uid)
+        .fetch_all(&keys.db)
+        .await;
+    let Ok(accounts) = accounts else { return page("Add recurring", Some("error"), "").into_response() };
+
     let form = if accounts.is_empty() {
         "<p>Add an account first.</p><p><a class=button href=/accounts/new>Add account</a></p>".to_string()
     } else {
@@ -68,19 +80,18 @@ pub async fn list(State(app): State<App>, headers: HeaderMap, Query(q): Query<Fl
             .map(|r| chip("account", &r.get::<i64, _>("id").to_string(), &escape(&r.get::<String, _>("name")), false))
             .collect();
         format!(
-            "<h2>Add recurring</h2><form method=post action=/recurring class=entry><div class=chips>{}{}</div>\
+            "<form method=post action=/recurring class=entry><div class=chips>{}{}</div>\
 <input name=name placeholder=\"Name (e.g. Rent, Salary)\" maxlength=60 required>\
 <input name=amount type=number min=0.01 step=0.01 inputmode=decimal placeholder=Amount required>\
 <input name=day type=number min=1 max=31 inputmode=numeric placeholder=\"Day of month\" required>\
-{}<fieldset data-for=expense>{}</fieldset><button>Save</button></form><script src=/accounts.js defer></script>",
+{}<fieldset data-for=expense>{}</fieldset><button>Save</button></form><p><a href=/recurring>Cancel</a></p><script src=/accounts.js defer></script>",
             chip("kind", "expense", "Expense", true),
             chip("kind", "income", "Income", false),
             group("Account", radios),
             categories("expense_category", &EXPENSES),
         )
     };
-    let body = format!("<div class=cols>{list}</div>{form}");
-    page("Recurring", q.msg.as_deref(), &body).into_response()
+    page("Add recurring", q.msg.as_deref(), &form).into_response()
 }
 
 pub async fn add(State(app): State<App>, headers: HeaderMap, Form(f): Form<Item>) -> Redirect {
@@ -89,7 +100,7 @@ pub async fn add(State(app): State<App>, headers: HeaderMap, Form(f): Form<Item>
     let name = f.name.trim().to_string();
     let amount = money(Some(f.amount));
     let valid = !name.is_empty() && name.chars().count() <= 60 && (1..=31).contains(&f.day) && (f.kind == "expense" || f.kind == "income");
-    let Some(amount) = amount.filter(|_| valid) else { return Redirect::to("/recurring?msg=badentry") };
+    let Some(amount) = amount.filter(|_| valid) else { return Redirect::to("/recurring/new?msg=badentry") };
     let category = filled(f.expense_category).filter(|c| f.kind == "expense" && EXPENSES.contains(&c.as_str()));
     let saved = sqlx::query(
         "INSERT INTO minto_recurring (user_id, name, kind, amount, day, account_id, category)
@@ -105,7 +116,7 @@ pub async fn add(State(app): State<App>, headers: HeaderMap, Form(f): Form<Item>
     .execute(&keys.db)
     .await;
     let ok = saved.is_ok_and(|r| r.rows_affected() == 1);
-    Redirect::to(if ok { "/recurring?msg=recurring" } else { "/recurring?msg=badentry" })
+    Redirect::to(if ok { "/recurring?msg=recurring" } else { "/recurring/new?msg=badentry" })
 }
 
 pub async fn record(State(app): State<App>, headers: HeaderMap, Form(f): Form<Id>) -> Redirect {
