@@ -63,8 +63,7 @@ fn rupees(amount: &str) -> String {
     format!("{sign}₹{grouped}.{cents}")
 }
 
-const FORM: &str = r#"<button type=button onclick="document.getElementById('add-account').showModal()">Add account</button>
-<dialog id=add-account><h2>Add account</h2><form method=post action=/accounts>
+const FORM: &str = r#"<form method=post action=/accounts>
 <label>Type<select name=kind><option value=savings>Bank account</option><option value=cash>Cash</option><option value=credit_card>Credit card</option></select></label>
 <input name=name placeholder="Name (e.g. Kotak, ICICI Amex)" maxlength=60 autocomplete=off required>
 <fieldset data-for="savings credit_card"><input name=digits placeholder="Any 4 digits (optional)" maxlength=4 pattern="[0-9]{4}" inputmode=numeric autocomplete=off>
@@ -79,7 +78,7 @@ const FORM: &str = r#"<button type=button onclick="document.getElementById('add-
 <input name=billed type=number min=0 step=0.01 placeholder="Billed amount">
 <input name=statement_day type=number min=1 max=31 placeholder="Statement day">
 <input name=due_days type=number min=0 max=60 placeholder="Days until payment due"></fieldset>
-<button>Save account</button></form><form method=dialog><button class=quiet formnovalidate>Cancel</button></form></dialog>
+<button>Save account</button></form><p><a href=/accounts>Cancel</a></p>
 <script src=/accounts.js defer></script>"#;
 
 pub async fn list(State(app): State<App>, headers: HeaderMap, Query(q): Query<Flash>) -> Response {
@@ -145,13 +144,20 @@ pub async fn list(State(app): State<App>, headers: HeaderMap, Query(q): Query<Fl
     if cards.is_empty() {
         cards = "<p>No accounts yet.</p>".into();
     }
-    let body = format!("{FORM}<div class=cols>{cards}</div>");
+    let body = format!("<p><a class=button href=/accounts/new>Add account</a></p><div class=cols>{cards}</div>");
     page("Accounts", q.msg.as_deref(), &body).into_response()
+}
+
+pub async fn new_page(State(app): State<App>, headers: HeaderMap, Query(q): Query<Flash>) -> Response {
+    if user_id(&app, &headers).await.is_none() {
+        return Redirect::to("/login?msg=session").into_response();
+    }
+    page("Add account", q.msg.as_deref(), FORM).into_response()
 }
 
 pub async fn add(State(app): State<App>, headers: HeaderMap, Form(f): Form<NewAccount>) -> Redirect {
     let Some(uid) = user_id(&app, &headers).await else { return Redirect::to("/login?msg=session") };
-    let bad = || Redirect::to("/accounts?msg=badaccount");
+    let bad = || Redirect::to("/accounts/new?msg=badaccount");
     let Some(keys) = &app.passkeys else { return bad() };
     let name = f.name.trim().to_string();
     if name.is_empty() || name.chars().count() > 60 || !KINDS.iter().any(|(k, _)| *k == f.kind) {

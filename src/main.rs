@@ -102,6 +102,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route("/register", get(register_page).post(register))
         .route("/logout", post(logout))
         .route("/accounts", get(accounts::list).post(accounts::add))
+        .route("/accounts/new", get(accounts::new_page))
         .route("/accounts/remove", post(accounts::remove))
         .route("/accounts.js", get(|| async { asset("text/javascript", include_str!("../static/accounts.js").as_bytes()) }))
         .route("/push/key", get(push::key))
@@ -173,7 +174,7 @@ fn page(title: &str, msg: Option<&str>, body: &str) -> Html<String> {
         _ => "",
     };
     let body = format!("<p role=status>{note}</p>{body}");
-    Html(include_str!("../templates/page.html").replace("{{script}}", include_str!("../static/auth.js")).replace("{{class}}", if ["Profile", "Home", "Accounts"].contains(&title) { "app" } else { "" }).replace("{{nav}}", if ["Profile", "Home", "Accounts"].contains(&title) { NAV } else { "" }).replace("{{title}}", title).replace("{{body}}", &body))
+    Html(include_str!("../templates/page.html").replace("{{script}}", include_str!("../static/auth.js")).replace("{{class}}", if ["Profile", "Home", "Accounts", "Add account"].contains(&title) { "app" } else { "" }).replace("{{nav}}", if ["Profile", "Home", "Accounts", "Add account"].contains(&title) { NAV } else { "" }).replace("{{title}}", title).replace("{{body}}", &body))
 }
 
 async fn call(app: &App, path: &str, cookie: Option<&str>, body: Value) -> Option<reqwest::Response> {
