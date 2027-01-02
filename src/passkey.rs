@@ -108,6 +108,22 @@ impl Passkeys {
         Some(User { name: row.try_get("name").ok()?, email: row.try_get("email").ok()? })
     }
 
+    pub async fn count(&self, user_id: &str) -> i64 {
+        sqlx::query_scalar(
+            r#"SELECT count(*) FROM minto_passkeys p WHERE p.user_id = $1
+               AND NOT EXISTS (SELECT 1 FROM neon_auth.account a
+                   WHERE a."userId"::text = p.user_id AND a."providerId" = 'credential' AND a."updatedAt" > p.created_at)"#,
+        )
+        .bind(user_id)
+        .fetch_one(&self.db)
+        .await
+        .unwrap_or(0)
+    }
+
+    pub async fn remove_all(&self, user_id: &str) {
+        let _ = sqlx::query("DELETE FROM minto_passkeys WHERE user_id = $1").bind(user_id).execute(&self.db).await;
+    }
+
     pub async fn end_session(&self, token: &str) {
         let _ = sqlx::query("DELETE FROM minto_sessions WHERE token_hash = sha256(convert_to($1, 'UTF8'))")
             .bind(token)

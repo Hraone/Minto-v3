@@ -2,7 +2,7 @@ mod passkey;
 
 use axum::{
     extract::{Form, Query, State},
-    http::{header, HeaderMap, StatusCode},
+    http::{header, HeaderMap, StatusCode, Uri},
     response::{AppendHeaders, Html, IntoResponse, Redirect, Response},
     routing::{get, post},
     Router,
@@ -85,6 +85,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let router = Router::new()
         .route("/", get(home))
+        .route("/profile", get(home))
+        .route("/profile/name", post(update_name))
+        .route("/profile/password", post(change_password))
         .route("/favicon-light.svg", get(|| async { svg(include_str!("../static/favicon-light.svg")) }))
         .route("/favicon-dark.svg", get(|| async { svg(include_str!("../static/favicon-dark.svg")) }))
         .route("/logo-light.svg", get(|| async { svg(include_str!("../static/logo-light.svg")) }))
@@ -130,6 +133,9 @@ fn page(title: &str, msg: Option<&str>, body: &str) -> Html<String> {
         Some("verified") => "Email verified. You can log in.",
         Some("badlink") => "That verification link is invalid or expired. Request a new one.",
         Some("session") => "Your session ended. Log in again.",
+        Some("saved") => "Name updated.",
+        Some("changed") => "Password changed.",
+        Some("badpass") => "Could not change it. Check your current password.",
         Some("resent") => "If that email needs verification, a new link is on its way.",
         Some("verify") => "Verify your email first. <a href=/verify>Resend the link</a>",
         Some("failed") => "Could not register. Check your details and try again.",
@@ -167,44 +173,118 @@ fn cookie(app: &App, name: &str, value: &str, age: u32) -> String {
     format!("{name}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={age}{secure}")
 }
 
-async fn home(State(app): State<App>, headers: HeaderMap) -> Response {
+async fn home(State(app): State<App>, uri: Uri, headers: HeaderMap, Query(q): Query<Flash>) -> Response {
     let neon = app.neon_user(&headers).await;
-    let password_login = matches!(neon, Ok(Some(_)));
-    let name = match neon {
-        Ok(Some(user)) => Some(if user.name.is_empty() { user.email } else { user.name }),
-        other => {
+    let down = neon.is_err();
+    let (name, email, id) = match neon {
+        Ok(Some(u)) => (u.name, u.email, Some(u.id)),
+        _ => {
             let mut found = None;
             if let (Some(keys), Some(token)) = (&app.passkeys, read_cookie(&headers, passkey::SESSION)) {
-                found = keys.user(&token).await.map(|u| if u.name.is_empty() { u.email } else { u.name });
+                found = keys.user(&token).await;
             }
-            if found.is_none() && other.is_err() {
-                return (StatusCode::BAD_GATEWAY, "Auth service unavailable").into_response();
+            match found {
+                Some(u) => (u.name, u.email, None),
+                None if down => return (StatusCode::BAD_GATEWAY, "Auth service unavailable").into_response(),
+                None if read_cookie(&headers, COOKIE).is_some() || read_cookie(&headers, passkey::SESSION).is_some() => {
+                    let clear = [
+                        (header::SET_COOKIE, cookie(&app, COOKIE, "", 0)),
+                        (header::SET_COOKIE, cookie(&app, passkey::SESSION, "", 0)),
+                    ];
+                    return (AppendHeaders(clear), Redirect::to("/login?msg=session")).into_response();
+                }
+                None => return intro().into_response(),
             }
-            found
         }
     };
-    let Some(name) = name else {
-        if read_cookie(&headers, COOKIE).is_some() || read_cookie(&headers, passkey::SESSION).is_some() {
-            let clear = [
-                (header::SET_COOKIE, cookie(&app, COOKIE, "", 0)),
-                (header::SET_COOKIE, cookie(&app, passkey::SESSION, "", 0)),
-            ];
-            return (AppendHeaders(clear), Redirect::to("/login?msg=session")).into_response();
+    if uri.path() == "/" {
+        return Redirect::to("/profile").into_response();
+    }
+    let settings = match id {
+        Some(id) => {
+            let toggle = match &app.passkeys {
+                Some(keys) => format!(
+                    "<h2>Security</h2><label class=switch>Biometric login<input type=checkbox role=switch data-passkey=toggle data-has={} data-user=\"{}\"></label>\
+<p>Turning it off removes it from all devices.</p><p id=passkey-status role=status></p><script src=/passkey.js defer></script>",
+                    keys.count(&id).await > 0,
+                    escape(&id)
+                ),
+                None => String::new(),
+            };
+            format!(
+                "<h2>Your details</h2><form method=post action=/profile/name><input name=name placeholder=Name value=\"{}\" autocomplete=name maxlength=80 required><button>Save name</button></form>\
+{toggle}<h2>Change password</h2><form method=post action=/profile/password>\
+<input name=current type=password placeholder=\"Current password\" autocomplete=current-password required>\
+<input name=password type=password placeholder=\"New password\" minlength=8 autocomplete=new-password required>\
+<button>Change password</button></form><p>Changing it turns off biometric login.</p>",
+                escape(&name)
+            )
         }
-        return intro().into_response();
-    };
-    let biometric = if app.passkeys.is_some() && password_login {
-        "<button type=button data-passkey=enable>Enable biometric login</button>\
-<button type=button data-passkey=disable>Turn off biometric login</button>\
-<p id=passkey-status role=status></p><script src=/passkey.js defer></script>"
-    } else {
-        ""
+        None => "<p>To edit your profile, log out and log in with your password.</p>".to_string(),
     };
     let body = format!(
-        "<p>Welcome, {}</p>{biometric}<form method=post action=/logout><button>Log out</button></form>",
-        escape(&name)
+        "<p>{}<br>{}</p>{settings}<form method=post action=/logout><button class=quiet>Log out</button></form>",
+        escape(&name),
+        escape(&email)
     );
-    page("Minto", None, &body).into_response()
+    page("Profile", q.msg.as_deref(), &body).into_response()
+}
+
+#[derive(Deserialize)]
+struct Name {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct Change {
+    current: String,
+    password: String,
+}
+
+async fn update_name(State(app): State<App>, headers: HeaderMap, Form(f): Form<Name>) -> Redirect {
+    let Some(token) = read_cookie(&headers, COOKIE) else { return Redirect::to("/login?msg=session") };
+    let name = f.name.trim();
+    if name.is_empty() {
+        return Redirect::to("/profile?msg=error");
+    }
+    match call(&app, "/update-user", Some(&token), json!({ "name": name })).await {
+        Some(r) if r.status().is_success() => Redirect::to("/profile?msg=saved"),
+        _ => Redirect::to("/profile?msg=error"),
+    }
+}
+
+async fn change_password(State(app): State<App>, headers: HeaderMap, Form(f): Form<Change>) -> Response {
+    let Ok(Some(user)) = app.neon_user(&headers).await else {
+        return Redirect::to("/login?msg=session").into_response();
+    };
+    let token = read_cookie(&headers, COOKIE).unwrap_or_default();
+    let body = json!({ "currentPassword": f.current, "newPassword": f.password, "revokeOtherSessions": true });
+    let Some(res) = call(&app, "/change-password", Some(&token), body).await else {
+        return Redirect::to("/profile?msg=error").into_response();
+    };
+    if !res.status().is_success() {
+        return Redirect::to("/profile?msg=badpass").into_response();
+    }
+    if let Some(keys) = &app.passkeys {
+        keys.remove_all(&user.id).await;
+    }
+    match session_cookie(&res) {
+        Some(t) => (
+            AppendHeaders([(header::SET_COOKIE, cookie(&app, COOKIE, &t, 604800))]),
+            Redirect::to("/profile?msg=changed"),
+        )
+            .into_response(),
+        None => Redirect::to("/login?msg=reset").into_response(),
+    }
+}
+
+fn session_cookie(res: &reqwest::Response) -> Option<String> {
+    res.headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok()?.split(';').next())
+        .find(|c| c.split('=').next().is_some_and(|n| n.ends_with("session_token")))
+        .map(str::to_string)
 }
 
 async fn login_page(State(app): State<App>, Query(q): Query<Flash>) -> Html<String> {
@@ -228,13 +308,7 @@ async fn login(State(app): State<App>, Form(f): Form<Credentials>) -> Response {
         return Redirect::to("/login?msg=error").into_response();
     };
     let status = res.status();
-    let token = res
-        .headers()
-        .get_all(header::SET_COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok()?.split(';').next())
-        .find(|c| c.split('=').next().is_some_and(|n| n.ends_with("session_token")))
-        .map(str::to_string);
+    let token = session_cookie(&res);
     match token {
         Some(t) if status.is_success() => (
             AppendHeaders([

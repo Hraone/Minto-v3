@@ -1,6 +1,6 @@
 const make = (tag, props) => Object.assign(document.createElement(tag), props);
 
-document.querySelectorAll('input:not([type=hidden])').forEach(input => {
+document.querySelectorAll('input:not([type=hidden]):not([type=checkbox])').forEach(input => {
   const label = make('label', { textContent: input.placeholder.replace(/ \(.*/, ''), htmlFor: input.name });
   input.id = input.name;
   input.removeAttribute('placeholder');

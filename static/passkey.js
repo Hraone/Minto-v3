@@ -43,18 +43,30 @@ async function disable() {
   return 'Biometric login is off on all devices.';
 }
 
-const actions = { enable, signIn, disable };
-document.querySelectorAll('[data-passkey]').forEach(button => {
-  if (!window.PublicKeyCredential) return button.remove();
-  button.addEventListener('click', async () => {
-    const status = document.getElementById('passkey-status');
-    status.textContent = '';
-    button.disabled = true;
+const status = document.getElementById('passkey-status');
+const failed = 'That did not work. Try again or use your password.';
+
+document.querySelectorAll('[data-passkey]').forEach(el => {
+  if (!window.PublicKeyCredential) return el.disabled = true;
+  if (el.type !== 'checkbox') {
+    el.addEventListener('click', async () => {
+      el.disabled = true;
+      try { await signIn(); } catch { status.textContent = failed; el.disabled = false; }
+    });
+    return;
+  }
+  const key = 'minto_bio_' + el.dataset.user;
+  const stored = () => { try { return localStorage.getItem(key); } catch { return null; } };
+  el.checked = el.dataset.has === 'true' && stored() === '1';
+  el.addEventListener('change', async () => {
+    el.disabled = true;
     try {
-      status.textContent = await actions[button.dataset.passkey]() || '';
+      status.textContent = await (el.checked ? enable() : disable());
+      try { el.checked ? localStorage.setItem(key, '1') : localStorage.removeItem(key); } catch {}
     } catch {
-      status.textContent = 'That did not work. Try again or use your password.';
+      el.checked = !el.checked;
+      status.textContent = failed;
     }
-    button.disabled = false;
+    el.disabled = false;
   });
 });

@@ -28,6 +28,12 @@ button{border:1px solid var(--fg);background:var(--fg);color:var(--card);font-we
 button:disabled{opacity:.5;cursor:default}
 button.quiet,button[data-passkey]{background:transparent;color:var(--fg);border-color:var(--line)}
 button.quiet{width:auto;font-size:13px;padding:4px 10px;margin-top:6px}
+h2{font-size:15px;margin:28px 0 0;padding-top:20px;border-top:1px solid var(--line)}
+label.switch{display:flex;justify-content:space-between;align-items:center;font-size:15px}
+input[role=switch]{appearance:none;width:46px;height:28px;margin:0;padding:3px;border-radius:14px;background:var(--line);cursor:pointer}
+input[role=switch]::before{content:"";display:block;width:20px;height:20px;border-radius:50%;background:#fff;transition:.2s}
+input[role=switch]:checked{background:var(--mint)}
+input[role=switch]:checked::before{transform:translateX(18px)}
 a{color:var(--mint);font-weight:600;text-decoration:none}
 #bar{position:fixed;top:0;left:0;height:2px;width:0;background:var(--mint)}
 .busy #bar{animation:progress 8s ease-out forwards}
