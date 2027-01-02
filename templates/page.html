@@ -71,6 +71,17 @@ a.button{display:inline-block;padding:11px 22px;border-radius:var(--r);backgroun
 fieldset{border:0;padding:0;margin:0;min-width:0}
 dialog .quiet{margin-top:10px}
 @media(max-width:480px){nav{padding:0 10px}nav div{gap:10px;font-size:13px}nav button.quiet{font-size:12px;padding:6px 8px}nav a:first-child{font-size:0;gap:0}}
+h3{font-size:13px;margin:20px 0 8px}
+.entry>.chips:first-of-type{margin-top:16px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips label{margin:0;position:relative;font-weight:600;font-size:14px}
+.chips input{position:absolute;opacity:0;width:1px;height:1px;margin:0}
+.chips span{display:block;padding:9px 18px;border:1px solid var(--line);border-radius:999px;cursor:pointer}
+.chips small{display:block;font-size:12px;font-weight:400;opacity:.75}
+.chips input:checked+span{background:var(--fg);color:var(--card);border-color:var(--fg)}
+.chips input:focus-visible+span{outline:2px solid var(--mint);outline-offset:2px}
+.chips input:disabled+span{opacity:.35;cursor:default}
+.pair{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto auto;grid-auto-flow:column;column-gap:16px}
 dialog{width:min(400px,calc(100% - 32px));border:1px solid var(--line);border-radius:var(--r);padding:24px;background:var(--card);color:var(--fg)}
 dialog::backdrop{background:rgba(0,0,0,.5)}
 dialog h2{margin:0;padding:0;border:0}

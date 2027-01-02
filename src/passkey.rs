@@ -85,6 +85,9 @@ CREATE TABLE IF NOT EXISTS minto_transactions (
     UNIQUE (user_id, submission_key)
 );
 CREATE INDEX IF NOT EXISTS minto_transactions_user_idx ON minto_transactions (user_id, spent_on DESC);
+ALTER TABLE minto_transactions ADD COLUMN IF NOT EXISTS direction TEXT NOT NULL DEFAULT 'out';
+UPDATE minto_transactions SET direction = 'in' WHERE kind IN ('income', 'repaid') AND direction = 'out';
+UPDATE minto_transactions SET kind = 'lent' WHERE kind = 'repaid';
 CREATE TABLE IF NOT EXISTS minto_config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS minto_push (
     endpoint TEXT PRIMARY KEY,

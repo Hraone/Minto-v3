@@ -105,7 +105,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route("/accounts", get(accounts::list).post(accounts::add))
         .route("/accounts/new", get(accounts::new_page))
         .route("/transactions", get(transactions::list).post(transactions::add))
-        .route("/transactions/new", get(transactions::new_page))
+        .route("/transactions/new", get(|| async { Redirect::to("/transactions") }))
         .route("/accounts/remove", post(accounts::remove))
         .route("/accounts.js", get(|| async { asset("text/javascript", include_str!("../static/accounts.js").as_bytes()) }))
         .route("/push/key", get(push::key))
