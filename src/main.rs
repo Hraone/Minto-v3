@@ -91,6 +91,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route("/home", get(home))
         .route("/profile", get(home))
         .route("/profile/name", post(update_name))
+        .route("/profile/look", post(update_look))
         .route("/profile/password", post(change_password))
         .route("/favicon-light.svg", get(|| async { svg(include_str!("../static/favicon-light.svg")) }))
         .route("/favicon-dark.svg", get(|| async { svg(include_str!("../static/favicon-dark.svg")) }))
@@ -149,6 +150,7 @@ fn page(title: &str, msg: Option<&str>, body: &str) -> Html<String> {
         Some("verified") => "Email verified. You can log in.",
         Some("badlink") => "That verification link is invalid or expired. Request a new one.",
         Some("session") => "Your session ended. Log in again.",
+        Some("look") => "Appearance saved.",
         Some("saved") => "Details saved.",
         Some("badphone") => "Enter a valid mobile number, 7 to 15 digits.",
         Some("changed") => "Password changed.",
@@ -193,15 +195,15 @@ fn cookie(app: &App, name: &str, value: &str, age: u32) -> String {
 async fn home(State(app): State<App>, uri: Uri, headers: HeaderMap, Query(q): Query<Flash>) -> Response {
     let neon = app.neon_user(&headers).await;
     let down = neon.is_err();
-    let (name, email, id) = match neon {
-        Ok(Some(u)) => (u.name, u.email, Some(u.id)),
+    let (name, email, id, uid) = match neon {
+        Ok(Some(u)) => (u.name, u.email, Some(u.id.clone()), u.id),
         _ => {
             let mut found = None;
             if let (Some(keys), Some(token)) = (&app.passkeys, read_cookie(&headers, passkey::SESSION)) {
                 found = keys.user(&token).await;
             }
             match found {
-                Some(u) => (u.name, u.email, None),
+                Some(u) => (u.name, u.email, None, u.id),
                 None if down => return (StatusCode::BAD_GATEWAY, "Auth service unavailable").into_response(),
                 None if read_cookie(&headers, COOKIE).is_some() || read_cookie(&headers, passkey::SESSION).is_some() => {
                     let clear = [
@@ -221,9 +223,14 @@ async fn home(State(app): State<App>, uri: Uri, headers: HeaderMap, Query(q): Qu
         };
         return Redirect::to(if first { "/profile" } else { "/home" }).into_response();
     }
+    let look = match &app.passkeys {
+        Some(keys) => keys.look(&uid).await,
+        None => None,
+    };
+    let saved: Vec<_> = look.iter().map(|(a, t)| (header::SET_COOKIE, look_cookie(a, t))).collect();
     if uri.path() == "/home" {
         let body = format!("<p>Welcome, {}</p>", escape(&name));
-        return page("Home", q.msg.as_deref(), &body).into_response();
+        return (AppendHeaders(saved), page("Home", q.msg.as_deref(), &body)).into_response();
     }
     let settings = match id {
         Some(id) => {
@@ -268,12 +275,65 @@ async fn home(State(app): State<App>, uri: Uri, headers: HeaderMap, Query(q): Qu
         }
         None => "<p>To edit your profile, log out and log in with your password.</p>".to_string(),
     };
+    let appearance = match &look {
+        Some((a, t)) => format!(
+            "<div class=cols><section><h2>Appearance and theme</h2><form method=post action=/profile/look>\
+<label>Appearance<select name=appearance>{}</select></label><label>Theme<select name=theme>{}</select></label>\
+<button>Save look</button></form></section></div>",
+            options(&APPEARANCES, a),
+            options(&THEMES, t)
+        ),
+        None => String::new(),
+    };
     let body = format!(
-        "<p>{}<br>{}</p>{settings}",
+        "<p>{}<br>{}</p>{settings}{appearance}",
         escape(&name),
         escape(&email)
     );
-    page("Profile", q.msg.as_deref(), &body).into_response()
+    (AppendHeaders(saved), page("Profile", q.msg.as_deref(), &body)).into_response()
+}
+
+const APPEARANCES: [(&str, &str); 3] = [("system", "System"), ("light", "Light"), ("dark", "Dark")];
+const THEMES: [(&str, &str); 4] = [("mint", "Mint"), ("mono", "Black and white"), ("blue", "Blue"), ("rose", "Rose")];
+
+fn options(list: &[(&str, &str)], chosen: &str) -> String {
+    list.iter()
+        .map(|(v, label)| format!("<option value={v}{}>{label}</option>", if *v == chosen { " selected" } else { "" }))
+        .collect()
+}
+
+fn look_cookie(appearance: &str, theme: &str) -> String {
+    format!("minto_look={appearance}.{theme}; Path=/; SameSite=Lax; Max-Age=31536000")
+}
+
+#[derive(Deserialize)]
+struct Look {
+    appearance: String,
+    theme: String,
+}
+
+async fn update_look(State(app): State<App>, headers: HeaderMap, Form(f): Form<Look>) -> Response {
+    let failed = || Redirect::to("/profile?msg=error").into_response();
+    let Some(keys) = &app.passkeys else { return failed() };
+    let mut uid = match app.neon_user(&headers).await {
+        Ok(Some(u)) => Some(u.id),
+        _ => None,
+    };
+    if uid.is_none() {
+        if let Some(token) = read_cookie(&headers, passkey::SESSION) {
+            uid = keys.user(&token).await.map(|u| u.id);
+        }
+    }
+    let Some(uid) = uid else { return Redirect::to("/login?msg=session").into_response() };
+    let known = APPEARANCES.iter().any(|(v, _)| *v == f.appearance) && THEMES.iter().any(|(v, _)| *v == f.theme);
+    if !known || !keys.save_look(&uid, &f.appearance, &f.theme).await {
+        return failed();
+    }
+    (
+        AppendHeaders([(header::SET_COOKIE, look_cookie(&f.appearance, &f.theme))]),
+        Redirect::to("/profile?msg=look"),
+    )
+        .into_response()
 }
 
 #[derive(Deserialize)]

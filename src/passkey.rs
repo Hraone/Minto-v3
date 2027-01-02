@@ -33,6 +33,7 @@ pub struct Passkeys {
 }
 
 pub struct User {
+    pub id: String,
     pub name: String,
     pub email: String,
 }
@@ -43,6 +44,11 @@ CREATE TABLE IF NOT EXISTS minto_profile (
     user_id TEXT PRIMARY KEY,
     phone TEXT NOT NULL DEFAULT '',
     share_phone BOOLEAN NOT NULL DEFAULT false
+);
+CREATE TABLE IF NOT EXISTS minto_look (
+    user_id TEXT PRIMARY KEY,
+    appearance TEXT NOT NULL,
+    theme TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS minto_config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS minto_push (
@@ -106,7 +112,7 @@ impl Passkeys {
 
     pub async fn user(&self, token: &str) -> Option<User> {
         let row = sqlx::query(
-            r#"SELECT u.name, u.email FROM minto_sessions s
+            r#"SELECT u.id::text AS id, u.name, u.email FROM minto_sessions s
                JOIN minto_passkeys p ON p.credential_id = s.credential_id
                JOIN neon_auth."user" u ON u.id::text = p.user_id
                WHERE s.token_hash = sha256(convert_to($1, 'UTF8')) AND s.expires_at > now()
@@ -118,7 +124,7 @@ impl Passkeys {
         .await
         .map_err(|e| eprintln!("Passkey session check failed: {e}"))
         .ok()??;
-        Some(User { name: row.try_get("name").ok()?, email: row.try_get("email").ok()? })
+        Some(User { id: row.try_get("id").ok()?, name: row.try_get("name").ok()?, email: row.try_get("email").ok()? })
     }
 
     pub async fn first_visit(&self, user_id: &str) -> bool {
@@ -148,6 +154,31 @@ impl Passkeys {
         .bind(user_id)
         .bind(phone)
         .bind(share)
+        .execute(&self.db)
+        .await
+        .is_ok()
+    }
+
+    pub async fn look(&self, user_id: &str) -> Option<(String, String)> {
+        let row = sqlx::query("SELECT appearance, theme FROM minto_look WHERE user_id = $1")
+            .bind(user_id)
+            .fetch_optional(&self.db)
+            .await
+            .ok()?;
+        Some(match row {
+            Some(r) => (r.try_get("appearance").ok()?, r.try_get("theme").ok()?),
+            None => ("system".into(), "mint".into()),
+        })
+    }
+
+    pub async fn save_look(&self, user_id: &str, appearance: &str, theme: &str) -> bool {
+        sqlx::query(
+            "INSERT INTO minto_look (user_id, appearance, theme) VALUES ($1, $2, $3)
+             ON CONFLICT (user_id) DO UPDATE SET appearance = $2, theme = $3",
+        )
+        .bind(user_id)
+        .bind(appearance)
+        .bind(theme)
         .execute(&self.db)
         .await
         .is_ok()
